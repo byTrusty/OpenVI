@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 
 import type { Outcome } from '../lib/actions';
 import { saveExport, type Vehicle, vehicleList, vehiclesCsv } from '../lib/catalog';
-import { vehiclePreview } from '../lib/model';
+import { vehicleModelPreview } from '../lib/model';
 import { SavedNote } from './copy';
 import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
@@ -293,8 +293,8 @@ function ComparePane({ vehicles, onClose }: { vehicles: [Vehicle, Vehicle]; onCl
 
 /** The selected vehicle: its data and the car turning in 3D. */
 function VehiclePane({ root, vehicle, onOpen }: { root: string; vehicle: Vehicle; onOpen: () => void }) {
-  const model = vehicle.model;
-  const glb = useSettled(vehicle.modelHash, model ? () => vehiclePreview(root, model, 0) : null, 400);
+  const model = vehicle.model ?? vehicle.modelHash;
+  const glb = useSettled(`${root}:${vehicle.modelHash}`, () => vehicleModelPreview(root, model), 400);
   return (
     <PreviewPane
       title={vehicle.displayName ?? vehicle.model ?? vehicle.modelHash}
@@ -305,7 +305,7 @@ function VehiclePane({ root, vehicle, onOpen }: { root: string; vehicle: Vehicle
         <PreviewSection>
           <ModelPreview
             loaded={glb}
-            waiting="Exporting it with its wheels… (the first time scans levels.rpf, about 3 min)"
+            waiting="Opening its high-detail model from levels.rpf… (the first scan can take several minutes)"
           />
         </PreviewSection>
       )}

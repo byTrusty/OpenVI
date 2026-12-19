@@ -21,15 +21,19 @@ pub mod ground;
 pub mod hair;
 pub mod index_cache;
 pub mod map;
+pub mod material_export;
 pub mod model;
+pub mod model_package;
 pub mod movies;
 pub mod names;
 pub mod outfits;
+mod scratch;
 pub mod shaders;
 pub mod shapes;
 mod shelf;
 mod source;
 pub mod text;
+mod texture_data;
 pub mod weapons;
 pub mod weather;
 pub mod world;
@@ -430,13 +434,7 @@ pub fn texture_png(
             mip
         }
     };
-    let (format, data, width, height) = if mip == 0 {
-        // One-row textures (tint palettes) are stored linear.
-        let (format, data) = texture::mip0_linear(&resource, &info, info.height == 1)?;
-        (format, data, info.width, info.height)
-    } else {
-        texture::mip_linear(&resource, &info, mip)?
-    };
+    let (format, data, width, height) = texture_data::linear(&resource, &info, mip)?;
     let rgba = texture::to_rgba(format, &data, width, height)?;
 
     let mut png = Vec::new();

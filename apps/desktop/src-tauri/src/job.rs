@@ -45,10 +45,13 @@ pub(crate) async fn run<T: Send + 'static>(
         reporter: Reporter::new(app),
         root,
     };
-    tauri::async_runtime::spawn_blocking(move || work(&job))
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| format!("{error:#}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::storage::check_budget(&job.work)?;
+        work(&job)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("{error:#}"))
 }
 
 /// A resource of an archive: where the archive is, its id (path from the game folder) and the resource's offset.

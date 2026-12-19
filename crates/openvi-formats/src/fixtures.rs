@@ -108,3 +108,23 @@ pub fn archive() -> (Vec<u8>, Vec<u64>) {
     }
     (bytes, offsets)
 }
+
+/// A synthetic glTF 2 GLB with a JSON chunk and optional binary chunk.
+pub fn glb(document: &serde_json::Value, bin: &[u8]) -> Vec<u8> {
+    let mut json = serde_json::to_vec(document).unwrap();
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let mut binary = bin.to_vec();
+    binary.resize(binary.len().next_multiple_of(4), 0);
+    let length = 20 + json.len() + if binary.is_empty() { 0 } else { 8 + binary.len() };
+    let mut bytes = b"glTF".to_vec();
+    for value in [2u32, length as u32, json.len() as u32, 0x4e4f_534a] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend(json);
+    if !binary.is_empty() {
+        bytes.extend_from_slice(&(binary.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&0x004e_4942u32.to_le_bytes());
+        bytes.extend(binary);
+    }
+    bytes
+}

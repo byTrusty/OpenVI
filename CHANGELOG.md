@@ -2,6 +2,13 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## Unreleased development fork
+
+- Established a compiling Windows development build and audited texture preview, export and model dependencies.
+- Fixed DDS headers, export integrity, texture naming and portable glTF images; repaired Vehicles catalog asset links.
+- Added original texture metadata and clearer unresolved-reference reporting.
+- See [DEVELOPMENT_CHANGELOG.md](DEVELOPMENT_CHANGELOG.md) for fixes and known limitations.
+
 ## 0.31.0 (2026-12-04)
 
 - World: the sea has waves and mirrors the sky, the sun glints on it; clouds follow the weather's cover.

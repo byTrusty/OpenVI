@@ -1,5 +1,10 @@
 import {
   Bookmark,
+  Move3d,
+  Rotate3d,
+  Scaling,
+  RotateCcw,
+  EyeOff,
   Compass,
   Footprints,
   SunDim,
@@ -27,6 +32,7 @@ import {
   worldModels,
   worldTextures,
   worldTree,
+  releaseWorld,
 } from '../lib/map';
 import type { MapPoints } from '../lib/mapScene';
 import { forgetPlace, placeText, readPlace, savedPlaces, savePlace } from '../lib/savedPlaces';
@@ -115,6 +121,8 @@ export function WorldView({
     at: number;
   } | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
+  const [tools, setTools] = useState(false);
+  const [transformMode, setTransformMode] = useState<'translate' | 'rotate' | 'scale'>('translate');
   const [places, setPlaces] = useState(() => savedPlaces(root));
   const [saved, setSaved] = useState<Outcome | null>(null);
 
@@ -129,13 +137,14 @@ export function WorldView({
     const element = host.current;
     if (!element) return;
     let disposed = false;
+    const viewId = crypto.randomUUID();
     void import('../lib/worldScene').then(({ mountWorld }) => {
       if (disposed) return;
       handle.current = mountWorld(
         element,
         {
-          models: (keys, farOnes) => worldModels(root, keys, farOnes),
-          textures: (keys) => worldTextures(root, keys),
+          models: (keys, farOnes) => worldModels(root, viewId, keys, farOnes),
+          textures: (keys) => worldTextures(root, viewId, keys),
           cell: (column, row, size, detailOf) => mapCell(root, column, row, size, detailOf),
           groundAt: (x, y) => groundNear(points.positions, x, y),
         },
@@ -145,7 +154,7 @@ export function WorldView({
       );
       setMounted((count) => count + 1);
       setTree({ state: 'loading' });
-      worldTree(root).then(
+      worldTree(root, viewId).then(
         (buffer) => {
           if (disposed) return;
           handle.current?.setTree(readTree(buffer));
@@ -160,8 +169,11 @@ export function WorldView({
       if (view) keepLastView(root, view);
       handle.current?.dispose();
       handle.current = null;
+      void releaseWorld(viewId).catch(() => {});
     };
   }, [root, points, start]);
+
+  useEffect(() => handle.current?.setTransformMode(tools ? transformMode : null), [tools, transformMode, mounted]);
 
   useEffect(() => handle.current?.setTime(hour), [hour, mounted]);
   useEffect(() => handle.current?.setWater(water), [water, mounted]);
@@ -276,7 +288,22 @@ export function WorldView({
 
   const clock = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.round((hour % 1) * 60) % 60).padStart(2, '0')}`;
   return (
-    <main aria-label="World" className="relative flex min-w-0 flex-1">
+    <main
+      aria-label="World"
+      className="relative flex min-w-0 flex-1"
+      onKeyDown={(event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.closest('input, textarea, select, [contenteditable="true"]')
+        )
+          return;
+        if (event.code === 'KeyT' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.repeat) {
+          event.preventDefault();
+          event.stopPropagation();
+          setTools((shown) => !shown);
+        }
+      }}
+    >
       <div ref={host} className="absolute inset-0" />
       <div className="absolute top-3 left-3 flex max-w-[calc(100%-20rem)] flex-wrap items-center gap-2 rounded-md border border-border bg-card p-2 text-xs">
         <button
@@ -287,6 +314,24 @@ export function WorldView({
           <MapIcon className="size-3.5" />
           From above
         </button>
+        <button
+          type="button"
+          aria-pressed={tools}
+          onClick={() => setTools(!tools)}
+          className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
+          title="Toggle inspection toolbar (T)"
+        >
+          <Move3d className="size-3.5" /> Tools (T)
+        </button>
+        {(status?.inspectionChanges ?? 0) > 0 && (
+          <button
+            type="button"
+            onClick={() => handle.current?.resetInspection()}
+            className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-warning hover:bg-muted"
+          >
+            <RotateCcw className="size-3.5" /> Reset all ({status?.inspectionChanges})
+          </button>
+        )}
         <span className="h-4 w-px bg-border" />
         <MapPin className="size-3.5 text-primary" />
         <input
@@ -574,6 +619,69 @@ export function WorldView({
             </p>
           )}
         </div>
+      )}
+      {tools && (
+        <aside
+          aria-label="Inspection tools"
+          className="absolute top-28 left-3 w-64 rounded-md border border-border bg-card p-3 text-xs"
+        >
+          <h2 className="mb-2 font-title text-foreground">Inspection tools</h2>
+          <div className="flex gap-1">
+            {(
+              [
+                { mode: 'translate', label: 'Move', Icon: Move3d },
+                { mode: 'rotate', label: 'Rotate', Icon: Rotate3d },
+                { mode: 'scale', label: 'Scale', Icon: Scaling },
+              ] as const
+            ).map(({ mode: tool, label, Icon }) => (
+              <button
+                key={tool}
+                type="button"
+                aria-pressed={transformMode === tool}
+                onClick={() => setTransformMode(tool)}
+                className={
+                  'inline-flex h-6 items-center gap-1 rounded-sm px-2 ' +
+                  (transformMode === tool ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-muted')
+                }
+              >
+                <Icon className="size-3.5" /> {label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1">
+            <button
+              type="button"
+              disabled={!picked}
+              onClick={() => handle.current?.hideSelected()}
+              className="inline-flex h-6 items-center gap-1 rounded-sm px-2 hover:bg-muted disabled:opacity-35"
+            >
+              <EyeOff className="size-3.5" /> Hide selected
+            </button>
+            <button
+              type="button"
+              disabled={!picked}
+              onClick={() => handle.current?.resetSelected()}
+              className="inline-flex h-6 items-center gap-1 rounded-sm px-2 hover:bg-muted disabled:opacity-35"
+            >
+              <RotateCcw className="size-3.5" /> Reset selected
+            </button>
+            <button
+              type="button"
+              disabled={!status?.inspectionChanges}
+              onClick={() => handle.current?.resetInspection()}
+              className="inline-flex h-6 items-center gap-1 rounded-sm px-2 hover:bg-muted disabled:opacity-35"
+            >
+              <RotateCcw className="size-3.5" /> Reset all
+            </button>
+          </div>
+          <p className="mt-2 text-muted-foreground">
+            Select an object, then drag a gizmo axis. Changes affect only this rendered placement, not its LOD family or
+            collision.
+          </p>
+          <p className="mt-1 text-warning">
+            Temporary: cleared when the world closes. Saved camera positions never include edits.
+          </p>
+        </aside>
       )}
       {picked && (
         <aside

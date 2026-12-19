@@ -135,6 +135,21 @@ pub fn vehicle_rows(vehicles: &Value, handling: Option<&Value>) -> Vec<Vehicle> 
     rows
 }
 
+/// Catalog JSON can predate the model scan. Recover names without rebuilding the vehicle tables.
+fn restore_model_names(rows: &mut [Vehicle], names: impl Iterator<Item = String>) {
+    let mut known = HashMap::new();
+    for name in names {
+        let name = name.to_ascii_lowercase();
+        let stem = name.strip_suffix("_hi").unwrap_or(&name).to_owned();
+        known.entry(format!("{:08x}", meta7a::joaat(&stem))).or_insert(stem);
+    }
+    for row in rows {
+        if row.model.as_deref().is_none_or(str::is_empty) {
+            row.model = known.get(&row.model_hash.to_ascii_lowercase()).cloned();
+        }
+    }
+}
+
 fn read_json(path: &Path) -> Result<Value> {
     let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     Ok(serde_json::from_slice(&bytes)?)
@@ -190,7 +205,17 @@ pub fn vehicle_catalog(
     };
 
     let handling = handling_json.as_deref().map(read_json).transpose()?;
-    let vehicles = vehicle_rows(&read_json(&vehicles_json)?, handling.as_ref());
+    let mut vehicles = vehicle_rows(&read_json(&vehicles_json)?, handling.as_ref());
+    if let Ok(index) = crate::index_cache::load(&workspace.index_dir(), crate::model::VEHICLE_MODELS) {
+        restore_model_names(
+            &mut vehicles,
+            index
+                .entries
+                .iter()
+                .filter(|entry| matches!(entry.rtype.as_deref(), Some("ft" | "dr")))
+                .filter_map(|entry| entry.name.clone()),
+        );
+    }
     Ok(VehicleCatalog {
         vehicles,
         vehicles_json,
@@ -298,6 +323,23 @@ mod tests {
                 ..Vehicle::default()
             }
         );
+    }
+
+    #[test]
+    fn a_cached_catalog_without_names_is_linked_to_the_new_model_scan() {
+        let mut rows = vec![
+            Vehicle {
+                model_hash: format!("{:08x}", meta7a::joaat("synthetic_coupe")),
+                ..Vehicle::default()
+            },
+            Vehicle {
+                model: Some("keep_me".into()),
+                ..Vehicle::default()
+            },
+        ];
+        restore_model_names(&mut rows, ["SYNTHETIC_COUPE_HI".into()].into_iter());
+        assert_eq!(rows[0].model.as_deref(), Some("synthetic_coupe"));
+        assert_eq!(rows[1].model.as_deref(), Some("keep_me"));
     }
 
     #[test]

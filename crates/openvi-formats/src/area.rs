@@ -169,12 +169,25 @@ fn model_glbs(
     offsets: &[u64],
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<HashMap<u64, PathBuf>> {
+    model_glbs_to(workspace, game_root, work_dir, offsets, progress, None)
+}
+
+fn model_glbs_to(
+    workspace: &Workspace,
+    game_root: &Path,
+    work_dir: &Path,
+    offsets: &[u64],
+    progress: impl Fn(u64, u64) + Send + Sync + 'static,
+    temporary: Option<&Path>,
+) -> Result<HashMap<u64, PathBuf>> {
     crate::model::prune_stale_exports(game_root, work_dir);
     let archive = workspace.resolve(MAP_ARCHIVE)?;
     let shelf = Shelf::load(&workspace.index_dir())?;
-    let out = work_dir
-        .join("models")
-        .join(format!("{}_{}", version(&archive.path), stores_version(game_root)));
+    let out = temporary.map(Path::to_path_buf).unwrap_or_else(|| {
+        work_dir
+            .join("models")
+            .join(format!("{}_{}", version(&archive.path), stores_version(game_root)))
+    });
     let known_path = out.join("glbs.json");
     type Known = (PathBuf, BTreeMap<u64, PathBuf>);
     static MEMORY: std::sync::OnceLock<std::sync::Mutex<Option<Known>>> = std::sync::OnceLock::new();
@@ -445,8 +458,28 @@ fn close_up(
 /// Cell `(column, row)` of `size` metres (`[column × size, (column + 1) × size)` in x, the same with rows in y): up
 /// close, its entities and what prop batches place; farther, the batched stand-ins (the others are in the tree of
 /// [`crate::world`], which must have been built). Its models are not exported here: the view asks for those it sees.
-/// Kept as a manifest in `<work>/cells/<levels.rpf state>/`, which later requests read at once.
+/// The legacy preview API writes a session manifest; the world view uses cell_data directly through IPC.
 pub fn map_cell(game_root: &Path, work_dir: &Path, at: CellAt) -> Result<Cell> {
+    let folder = work_dir.join("cells");
+    std::fs::create_dir_all(&folder)?;
+    let manifest = folder.join(format!(
+        "{}_{:.0}_{}_{}.cell.json",
+        at.detail.folder(),
+        at.size,
+        at.column,
+        at.row
+    ));
+    let body = cell_data(game_root, work_dir, at)?;
+    std::fs::write(&manifest, serde_json::to_vec(&body)?)?;
+    Ok(Cell {
+        manifest,
+        entities: body["models"].as_array().map_or(0, Vec::len),
+        models: body["distinct"].as_u64().unwrap_or(0) as usize,
+    })
+}
+
+/// World placements returned through IPC without writing cell JSON files.
+pub fn cell_data(game_root: &Path, work_dir: &Path, at: CellAt) -> Result<serde_json::Value> {
     let CellAt {
         column,
         row,
@@ -455,19 +488,6 @@ pub fn map_cell(game_root: &Path, work_dir: &Path, at: CellAt) -> Result<Cell> {
     } = at;
     let workspace = Workspace::new(game_root, work_dir);
     let scan = crate::index_cache::load(&workspace.index_dir(), MAP_ARCHIVE)?;
-    let state = work_dir.join("cells").join(format!("{}_{}", scan.size, scan.mtime));
-    let folder = state.join(format!("{}{size:.0}_tree4", detail.folder()));
-    let manifest = folder.join(format!("{column}_{row}.cell.json"));
-    let cached = std::fs::read(&manifest)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    if let Some(json) = cached {
-        return Ok(Cell {
-            entities: json["models"].as_array().map_or(0, Vec::len),
-            models: json["distinct"].as_u64().unwrap_or(0) as usize,
-            manifest,
-        });
-    }
     let (x0, y0) = (column as f32 * size, row as f32 * size);
     let bounds = [x0, y0, x0 + size, y0 + size];
     let tree = crate::world::tree(game_root, work_dir, |_, _| {})?;
@@ -488,39 +508,56 @@ pub fn map_cell(game_root: &Path, work_dir: &Path, at: CellAt) -> Result<Cell> {
             parent: model.parent,
         })
         .collect();
-    let entities = models.len();
-    std::fs::create_dir_all(&folder)?;
-    let body = serde_json::json!({
-        "kind": "openvi.cell",
-        "name": format!("cell {column}, {row}"),
-        "distinct": distinct.len(),
-        "models": models,
-    });
-    std::fs::write(&manifest, serde_json::to_vec(&body)?)?;
-    Ok(Cell {
-        manifest,
-        entities,
-        models: distinct.len(),
-    })
+    Ok(serde_json::json!({ "kind": "openvi.cell", "distinct": distinct.len(), "models": models }))
 }
 
 /// The models of `levels.rpf` of these keys (see [`Shelf`]), exported and baked when they were not: each its key (f64),
 /// the bytes of its name and of its mesh (u32), the name and the mesh ([`crate::bake::model`]; empty when there is
 /// nothing to draw), each filled up to four bytes. `far` bakes smaller textures.
-pub fn world_models(game_root: &Path, work_dir: &Path, keys: &[u64], far: &[bool]) -> Result<Vec<u8>> {
+pub fn world_models(
+    game_root: &Path,
+    work_dir: &Path,
+    texture_scope: &Path,
+    keys: &[u64],
+    far: &[bool],
+) -> Result<Vec<u8>> {
+    let mut response = Vec::new();
+    for (batch, keys) in keys.chunks(8).enumerate() {
+        let from = (batch * 8).min(far.len());
+        let to = (from + keys.len()).min(far.len());
+        response.extend(world_models_batch(
+            game_root,
+            work_dir,
+            texture_scope,
+            keys,
+            &far[from..to],
+        )?);
+    }
+    Ok(response)
+}
+
+fn world_models_batch(
+    game_root: &Path,
+    work_dir: &Path,
+    texture_scope: &Path,
+    keys: &[u64],
+    far: &[bool],
+) -> Result<Vec<u8>> {
+    let scratch = crate::scratch::Scratch::new(work_dir)?;
     let workspace = Workspace::new(game_root, work_dir);
     let shelf = Shelf::load(&workspace.index_dir())?;
-    let glbs = model_glbs(&workspace, game_root, work_dir, keys, |_, _| {})?;
+    let glbs = model_glbs_to(&workspace, game_root, work_dir, keys, |_, _| {}, Some(scratch.path()))?;
     let meshes: Vec<Vec<u8>> = keys
         .par_iter()
         .enumerate()
         .map(|(at, key)| {
             let far = far.get(at).copied().unwrap_or(false);
-            glbs.get(key)
-                .and_then(|glb| crate::bake::model(game_root, work_dir, glb, far).ok().flatten())
-                .unwrap_or_default()
+            match glbs.get(key) {
+                Some(glb) => Ok(crate::bake::model(game_root, texture_scope, glb, far)?.unwrap_or_default()),
+                None => Ok(Vec::new()),
+            }
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let mut bytes = Vec::with_capacity(meshes.iter().map(Vec::len).sum::<usize>() + keys.len() * 64);
     let fill = |bytes: &mut Vec<u8>| bytes.resize(bytes.len().next_multiple_of(4), 0);
     for (key, mesh) in keys.iter().zip(meshes) {
@@ -539,13 +576,19 @@ pub fn world_models(game_root: &Path, work_dir: &Path, keys: &[u64], far: &[bool
 /// Baked textures by key (16 hex digits): each its size in bytes (u32, 0 when there is none), then its bytes
 /// ([`crate::bake::texture`]), filled up to four.
 pub fn world_textures(work_dir: &Path, keys: &[String]) -> Vec<u8> {
+    let mut unique = HashMap::new();
     let read: Vec<Vec<u8>> = keys
-        .par_iter()
+        .iter()
         .map(|key| {
-            u64::from_str_radix(key, 16)
-                .ok()
-                .and_then(|key| crate::bake::texture(work_dir, key).ok())
-                .unwrap_or_default()
+            unique
+                .entry(key)
+                .or_insert_with(|| {
+                    u64::from_str_radix(key, 16)
+                        .ok()
+                        .and_then(|key| crate::bake::texture(work_dir, key).ok())
+                        .unwrap_or_default()
+                })
+                .clone()
         })
         .collect();
     let mut bytes = Vec::with_capacity(read.iter().map(|one| one.len() + 8).sum());

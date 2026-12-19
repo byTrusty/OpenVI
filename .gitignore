@@ -17,7 +17,7 @@ tmp/
 .superpowers/
 CLAUDE.local.md
 
-# Game data never enters this repository (see docs/LEGAL.md)
+# Game data never enters this repository (see README.md)
 *.rpf
 *.ttpf
 *.bk2

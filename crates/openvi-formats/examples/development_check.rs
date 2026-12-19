@@ -1,0 +1,101 @@
+//! Local, read-only diagnostics of unencrypted metadata. Never copy its game-specific output into the repository.
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use openvi_formats::model;
+use sixng_core::ttpf::Ttpf;
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("stores") if args.len() == 4 => {
+            let document: serde_json::Value = serde_json::from_slice(&std::fs::read(&args[3])?)?;
+            let unresolved: BTreeSet<u64> = document["materials"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|material| {
+                    material["textures"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(_, slot)| slot)
+                })
+                .filter(|slot| slot["status"] == "not in any ttpf store")
+                .filter_map(|slot| u64::from_str_radix(slot["texture_hash"].as_str()?, 16).ok())
+                .collect();
+            let paths = model::texture_stores(Path::new(&args[2]));
+            let mut found = BTreeSet::new();
+            let mut errors = Vec::new();
+            let mut opened = 0;
+            for path in &paths {
+                match Ttpf::open(path) {
+                    Ok(store) => {
+                        opened += 1;
+                        for hash in &unresolved {
+                            if store.get(*hash).is_some() {
+                                found.insert(*hash);
+                            }
+                        }
+                    }
+                    Err(error) => errors.push(format!("{}: {error:#}", path.display())),
+                }
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "storesDiscovered": paths.len(), "storesOpened": opened, "storeErrors": errors,
+                    "uniqueUnresolvedReferences": unresolved.len(), "foundByFreshLookup": found.len(),
+                    "stillUnresolved": unresolved.difference(&found).map(|hash| format!("{hash:016x}")).collect::<Vec<_>>()
+                }))?
+            );
+        }
+        Some("vehicle") if args.len() == 5 => {
+            let output = model::vehicle_model_glb(Path::new(&args[2]), Path::new(&args[3]), &args[4])?;
+            println!("{}", output.display());
+        }
+        Some("textures") if args.len() == 7 => {
+            let format = if args[6] == "dds" {
+                openvi_formats::export::Format::Dds
+            } else {
+                openvi_formats::export::Format::Png
+            };
+            let report = openvi_formats::material_export::save(
+                Path::new(&args[2]),
+                Path::new(&args[3]),
+                Path::new(&args[4]),
+                Path::new(&args[5]),
+                format,
+            )?;
+            println!(
+                "written={}, unavailable={}, manifest={}",
+                report.written,
+                report.failed.len(),
+                report.manifest.display()
+            );
+        }
+        Some("full-package") if args.len() == 6 => {
+            let report = openvi_formats::material_export::save_package(
+                Path::new(&args[2]),
+                Path::new(&args[3]),
+                Path::new(&args[4]),
+                Path::new(&args[5]),
+            )?;
+            println!("{}", serde_json::to_string(&report)?);
+        }
+        Some("package") if args.len() == 5 => {
+            let output = openvi_formats::model_package::copy_model(
+                Path::new(&args[2]),
+                Path::new(&args[3]),
+                Path::new(&args[4]),
+            )?;
+            println!("{}", output.display());
+        }
+        _ => bail!(
+            "usage: development_check stores <game> <materials.json> | vehicle <game> <isolated-work> <name-or-hash> | package <glb> <allowed-cache-root> <destination>"
+        ),
+    }
+    std::io::Write::flush(&mut std::io::stdout()).context("writing diagnostic output")?;
+    Ok(())
+}

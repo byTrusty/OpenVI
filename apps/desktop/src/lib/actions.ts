@@ -11,13 +11,19 @@ export function reveal(path: string): Promise<void> {
 }
 
 /** What an export left behind: where it went, or why it failed. */
-export type Outcome = { path: string; error?: undefined } | { path?: undefined; error: string };
+export type ExportDestination = { path: string; warning?: string };
+export type Outcome =
+  | (ExportDestination & { error?: undefined })
+  | { path?: undefined; warning?: undefined; error: string };
 
 /** Runs an export that answers with its destination (null: the user gave up) and hands over the {@link Outcome}. */
-export function runExport(save: () => Promise<string | null>, done: (outcome: Outcome) => void): void {
+export function runExport(
+  save: () => Promise<string | ExportDestination | null>,
+  done: (outcome: Outcome) => void,
+): void {
   save().then(
     (path) => {
-      if (path) done({ path });
+      if (path) done(typeof path === 'string' ? { path } : path);
     },
     (error: unknown) => done({ error: String(error) }),
   );

@@ -70,13 +70,12 @@ pub(crate) fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// SixNG's work folder: scans in `index/`, catalogs in `catalog/`.
 pub(crate) fn work_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let cache = app.path().app_cache_dir().map_err(|error| error.to_string())?;
-    Ok(adopt_old_scans(&cache))
+    Ok(app.state::<crate::storage::Session>().work())
 }
 
 /// Up to 0.2.1, scans were cached in `<cache>/archives`; they move to `<cache>/work/index` once, so nothing is
 /// scanned again. Returns `<cache>/work`.
-fn adopt_old_scans(cache: &Path) -> PathBuf {
+pub(crate) fn adopt_old_scans(cache: &Path) -> PathBuf {
     let work = cache.join("work");
     let (old, new) = (cache.join("archives"), work.join("index"));
     if old.is_dir() && !new.exists() && std::fs::create_dir_all(&work).is_ok() {

@@ -1,10 +1,10 @@
 //! Exports to files the user picks: a resource as stored (inflated), a texture as PNG, a model or vehicle export.
-//! Everything is written on the user's machine, for their own use (docs/LEGAL.md).
+//! Everything is written on the user's machine, for their own use (see the clean-room rules in README.md).
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use openvi_formats::export::{copy_tree, save_texture as save_texture_as};
+use openvi_formats::export::save_texture as save_texture_as;
 use openvi_formats::resource_bytes;
 use tauri::AppHandle;
 
@@ -38,11 +38,16 @@ fn write_texture(root: &Path, cache: &Path, resource: &str, texture: usize, dest
 }
 
 /// Copies the folder of the GLB `glb` (which must be an export inside `work`) into `dest`, as `<dest>/<folder>`.
-fn copy_model(work: &Path, glb: &Path, dest: &Path) -> Result<PathBuf> {
+fn copy_model(
+    root: &Path,
+    work: &Path,
+    glb: &Path,
+    dest: &Path,
+) -> Result<openvi_formats::material_export::PackageReport> {
     let work = dunce::canonicalize(work)?;
     let glb = dunce::canonicalize(glb)?;
     ensure!(
-        ["models", "vehicles", "characters"]
+        ["models", "vehicles", "characters", "weapons"]
             .iter()
             .any(|folder| glb.starts_with(work.join(folder))),
         "{} is not a model export",
@@ -50,8 +55,33 @@ fn copy_model(work: &Path, glb: &Path, dest: &Path) -> Result<PathBuf> {
     );
     let folder = glb.parent().context("the export has no folder")?;
     let target = dest.join(folder.file_name().context("the export folder has no name")?);
-    copy_tree(folder, &target)?;
-    Ok(target)
+    openvi_formats::material_export::save_package(root, &work, &glb, &target)
+}
+
+/// Export texture references independently of the model package, using a fresh store lookup.
+#[tauri::command]
+pub async fn save_material_textures(
+    app: AppHandle,
+    root: PathBuf,
+    glb: PathBuf,
+    folder: PathBuf,
+    format: openvi_formats::export::Format,
+    material: Option<usize>,
+) -> Result<openvi_formats::material_export::Report, String> {
+    let root = index::canonical_root(&root)?;
+    let work = index::work_dir(&app)?;
+    blocking(move || {
+        let work = dunce::canonicalize(work)?;
+        let glb = dunce::canonicalize(glb)?;
+        ensure!(
+            ["models", "vehicles", "characters", "weapons"]
+                .iter()
+                .any(|kind| glb.starts_with(work.join(kind))),
+            "not a cached model export"
+        );
+        openvi_formats::material_export::save_selected(&root, &work, &glb, &folder, format, material)
+    })
+    .await
 }
 
 /// Runs `job` off the async runtime; errors become the message the frontend shows.
@@ -84,9 +114,15 @@ pub async fn save_texture(
 
 /// Copies a model or vehicle export (the GLB and its textures) into the folder `dest`; returns where it went.
 #[tauri::command]
-pub async fn save_model(app: AppHandle, glb: PathBuf, dest: PathBuf) -> Result<PathBuf, String> {
+pub async fn save_model(
+    app: AppHandle,
+    root: PathBuf,
+    glb: PathBuf,
+    dest: PathBuf,
+) -> Result<openvi_formats::material_export::PackageReport, String> {
+    let root = index::canonical_root(&root)?;
     let work = index::work_dir(&app)?;
-    blocking(move || copy_model(&work, &glb, &dest)).await
+    blocking(move || copy_model(&root, &work, &glb, &dest)).await
 }
 
 /// Undoes `encodeURIComponent`.
@@ -183,17 +219,26 @@ mod tests {
         let work = root.join(".work");
         let export = work.join("models").join("levels").join("car_10");
         std::fs::create_dir_all(export.join("textures")).unwrap();
-        std::fs::write(export.join("model.glb"), b"glTF").unwrap();
+        std::fs::write(
+            export.join("model.glb"),
+            fixtures::glb(
+                &serde_json::json!({
+                    "asset": { "version": "2.0" }, "images": [{ "uri": "textures/body.png" }]
+                }),
+                &[],
+            ),
+        )
+        .unwrap();
         std::fs::write(export.join("textures").join("body.png"), b"png").unwrap();
         let dest = root.join("out");
         std::fs::create_dir_all(&dest).unwrap();
 
-        let copied = copy_model(&work, &export.join("model.glb"), &dest);
-        let outside = copy_model(&work, &root.join("common.rpf"), &dest);
+        let copied = copy_model(&root, &work, &export.join("model.glb"), &dest);
+        let outside = copy_model(&root, &work, &root.join("common.rpf"), &dest);
         let texture = dest.join("car_10").join("textures").join("body.png").is_file();
         std::fs::remove_dir_all(&root).unwrap();
 
-        assert_eq!(copied.unwrap(), dest.join("car_10"));
+        assert_eq!(copied.unwrap().path, dest.join("car_10"));
         assert!(texture);
         assert!(outside.unwrap_err().to_string().contains("not a model export"));
     }

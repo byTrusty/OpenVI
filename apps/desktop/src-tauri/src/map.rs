@@ -168,10 +168,11 @@ fn shape_bytes(found: &[shapes::Shape]) -> Vec<u8> {
 /// The tree of the world (64 bytes a node, see `world::Tree::bytes`), with what prop batches place found on the way.
 /// The first call reads every map file (counted as `catalog-progress`).
 #[tauri::command]
-pub async fn world_tree(app: AppHandle, root: PathBuf) -> Result<Response, String> {
-    job::run(app, root, |job| {
+pub async fn world_tree(app: AppHandle, root: PathBuf, view: String) -> Result<Response, String> {
+    job::run(app, root, move |job| {
         job.scan(&[MAP_ARCHIVE])?;
         let counting = job.reporter.clone();
+        openvi_formats::bake::reset(&texture_scope(&job.work, &view)?);
         let tree = world::tree(&job.root, &job.work, move |done, total| {
             counting.count("Linking the world's levels of detail", done, total);
         })?;
@@ -183,9 +184,21 @@ pub async fn world_tree(app: AppHandle, root: PathBuf) -> Result<Response, Strin
 
 /// Models of the world baked for the GPU, by key (see `area::world_models`); `far` ones with smaller textures.
 #[tauri::command]
-pub async fn world_models(app: AppHandle, root: PathBuf, keys: Vec<u64>, far: Vec<bool>) -> Result<Response, String> {
+pub async fn world_models(
+    app: AppHandle,
+    root: PathBuf,
+    view: String,
+    keys: Vec<u64>,
+    far: Vec<bool>,
+) -> Result<Response, String> {
     job::run(app, root, move |job| {
-        area::world_models(&job.root, &job.work, &keys[..keys.len().min(256)], &far)
+        area::world_models(
+            &job.root,
+            &job.work,
+            &texture_scope(&job.work, &view)?,
+            &keys[..keys.len().min(256)],
+            &far,
+        )
     })
     .await
     .map(Response::new)
@@ -193,9 +206,17 @@ pub async fn world_models(app: AppHandle, root: PathBuf, keys: Vec<u64>, far: Ve
 
 /// Baked textures by key (see `area::world_textures`).
 #[tauri::command]
-pub async fn world_textures(app: AppHandle, root: PathBuf, keys: Vec<String>) -> Result<Response, String> {
+pub async fn world_textures(
+    app: AppHandle,
+    root: PathBuf,
+    view: String,
+    keys: Vec<String>,
+) -> Result<Response, String> {
     job::run(app, root, move |job| {
-        Ok(area::world_textures(&job.work, &keys[..keys.len().min(512)]))
+        Ok(area::world_textures(
+            &texture_scope(&job.work, &view)?,
+            &keys[..keys.len().min(512)],
+        ))
     })
     .await
     .map(Response::new)
@@ -285,6 +306,48 @@ pub async fn map_cell_preview(
         map_cell(
             &root,
             &work,
+            CellAt {
+                column,
+                row,
+                size: size.clamp(32.0, 4096.0),
+                detail,
+            },
+        )
+    })
+    .await
+}
+
+// This path is only a memory-queue identity. No world-uploads directory is created.
+fn texture_scope(work: &std::path::Path, view: &str) -> Result<PathBuf> {
+    anyhow::ensure!(
+        !view.is_empty() && view.len() <= 64 && view.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+        "invalid world view id"
+    );
+    Ok(work.join("world-uploads").join(view))
+}
+
+#[tauri::command]
+pub fn release_world(app: AppHandle, view: String) -> Result<(), String> {
+    let work = index::work_dir(&app)?;
+    let scope = texture_scope(&work, &view).map_err(|error| error.to_string())?;
+    openvi_formats::bake::release(&scope);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn world_cell(
+    app: AppHandle,
+    root: PathBuf,
+    column: i32,
+    row: i32,
+    size: f32,
+    detail: Detail,
+) -> Result<serde_json::Value, String> {
+    job::run(app, root, move |job| {
+        anyhow::ensure!(size.is_finite(), "invalid cell size");
+        area::cell_data(
+            &job.root,
+            &job.work,
             CellAt {
                 column,
                 row,

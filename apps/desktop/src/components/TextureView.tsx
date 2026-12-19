@@ -159,6 +159,14 @@ export function TextureView({ root, entry, actions }: { root: string; entry: Ent
             </span>
           )}
           <SavedNote outcome={saved} />
+          {shown && shown.readableMips < shown.mips && (
+            <span
+              className="shrink-0 text-warning"
+              title="Packed lower mip layouts are not validated. DDS exports include only the readable levels; original properties are recorded in JSON."
+            >
+              DDS: {shown.readableMips}/{shown.mips} mips
+            </span>
+          )}
           <span className="ml-auto flex shrink-0 items-center gap-1">
             {actions}
             {shown && shown.readableMips > 1 && (
@@ -200,7 +208,11 @@ export function TextureView({ root, entry, actions }: { root: string; entry: Ent
             <button
               type="button"
               disabled={!shown}
-              title="Save this texture as PNG or DDS"
+              title={
+                shown
+                  ? `Save PNG (mip 0) or DDS (${shown.readableMips} of ${shown.mips} original mips); metadata saved alongside`
+                  : 'Save texture'
+              }
               onClick={() => shown && runExport(() => saveTexture(root, entry.path, shown.index, shown.name), setSaved)}
               className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
             >

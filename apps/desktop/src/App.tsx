@@ -41,6 +41,7 @@ import {
   onArchiveProgress,
   type ScanProgress,
 } from './lib/fs';
+import { GameRootContext } from './lib/gameRoot';
 import {
   archiveOf,
   indexGame,
@@ -586,103 +587,105 @@ export function App() {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="h-0.5 shrink-0 bg-accent-gradient" />
-      <Toolbar
-        steps={steps}
-        filter={filter}
-        filterHint={sectionInfo(section).filter}
-        filterRef={filterBox}
-        canBack={history.index > 0}
-        canForward={history.index < history.stack.length - 1}
-        canUp={up !== null}
-        onBack={() => void travel(-1)}
-        onForward={() => void travel(1)}
-        onUp={goUp}
-        onFilter={setFilter}
-        onSearch={root && section === 'explorer' ? () => void runSearch(filter) : null}
-        onOpenFolder={() => void chooseGameFolder()}
-        indexLabel={indexLabel}
-        indexing={indexing !== null}
-        onIndex={() => void runIndex()}
-        onStopIndex={() => void stopIndex()}
-        onHelp={() => setHelp(true)}
-      />
-      {root && <SectionTabs current={section} onSelect={openSection} />}
-      {root && listing && rootCrumb && place ? (
-        <div className="flex min-h-0 flex-1">
-          {/* The folder tree belongs to the explorer; the sections take the whole width. */}
-          {section === 'explorer' && (
-            <FolderTree
-              root={{ name: rootCrumb.name, path: rootCrumb.path, kind: 'folder', size: 0, items: null }}
-              tree={tree}
-              expanded={expanded}
-              current={opening ?? (list?.kind === 'search' ? '' : listing.path)}
-              onToggle={(path) => void toggleFolder(path)}
-              onNavigate={(path) => void go({ kind: 'list', path })}
-              onActivate={activate}
-              onMenu={openMenu}
-            />
-          )}
-          {opening && (
-            <ScanPanel
-              name={opening.split(/[\\/]/).at(-1) ?? opening}
-              progress={progress?.archive === opening ? progress : null}
-            />
-          )}
-          {!opening && place.kind === 'viewer' && <DocumentView root={root} entry={place.entry} />}
-          {/* Sections stay mounted once opened: what is selected and scrolled in them is there when one comes back. */}
-          {sections.map(({ id }) =>
-            visited.has(id) ? (
-              <Activity
-                key={`${root}:${id}`}
-                mode={!opening && section === id && !inSection?.item ? 'visible' : 'hidden'}
-              >
-                {page(id)}
-              </Activity>
-            ) : null,
-          )}
-          {!opening && inSection?.item && item(inSection)}
-          {!opening && section === 'explorer' && place.kind !== 'viewer' && (
-            <FileList
-              entries={visible}
-              selected={selected}
-              onSelect={select}
-              onActivate={activate}
-              onUp={goUp}
-              empty={empty}
-              onMenu={openMenu}
-            />
-          )}
-          {!opening && place.kind !== 'viewer' && selectedEntry && (
-            <PropertiesPanel
-              root={root}
-              entry={selectedEntry}
-              onOpen={(entry) => {
-                // The pane's Open shows the item itself, a search result included; folders and archives open as lists.
-                if (isViewable(entry)) view(entry);
-                else activate(entry);
-              }}
-            />
-          )}
-        </div>
-      ) : (
-        <EmptyState error={notice?.tone === 'error' ? notice.text : null} onOpen={() => void chooseGameFolder()} />
-      )}
-      <StatusBar
-        shown={shown}
-        onExport={
-          section === 'explorer' && place?.kind !== 'viewer' && visible.some((entry) => entry.kind === 'resource')
-            ? () => setExporting(visible)
-            : null
-        }
-        notice={listing ? notice : null}
-        onDismiss={() => setNotice(null)}
-        index={indexText}
-      />
-      {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
-      {exporting && root && <ExportDialog root={root} entries={exporting} onClose={() => setExporting(null)} />}
-      {help && <HelpDialog root={root} onClose={() => setHelp(false)} />}
-    </div>
+    <GameRootContext.Provider value={root}>
+      <div className="flex h-full flex-col">
+        <div className="h-0.5 shrink-0 bg-accent-gradient" />
+        <Toolbar
+          steps={steps}
+          filter={filter}
+          filterHint={sectionInfo(section).filter}
+          filterRef={filterBox}
+          canBack={history.index > 0}
+          canForward={history.index < history.stack.length - 1}
+          canUp={up !== null}
+          onBack={() => void travel(-1)}
+          onForward={() => void travel(1)}
+          onUp={goUp}
+          onFilter={setFilter}
+          onSearch={root && section === 'explorer' ? () => void runSearch(filter) : null}
+          onOpenFolder={() => void chooseGameFolder()}
+          indexLabel={indexLabel}
+          indexing={indexing !== null}
+          onIndex={() => void runIndex()}
+          onStopIndex={() => void stopIndex()}
+          onHelp={() => setHelp(true)}
+        />
+        {root && <SectionTabs current={section} onSelect={openSection} />}
+        {root && listing && rootCrumb && place ? (
+          <div className="flex min-h-0 flex-1">
+            {/* The folder tree belongs to the explorer; the sections take the whole width. */}
+            {section === 'explorer' && (
+              <FolderTree
+                root={{ name: rootCrumb.name, path: rootCrumb.path, kind: 'folder', size: 0, items: null }}
+                tree={tree}
+                expanded={expanded}
+                current={opening ?? (list?.kind === 'search' ? '' : listing.path)}
+                onToggle={(path) => void toggleFolder(path)}
+                onNavigate={(path) => void go({ kind: 'list', path })}
+                onActivate={activate}
+                onMenu={openMenu}
+              />
+            )}
+            {opening && (
+              <ScanPanel
+                name={opening.split(/[\\/]/).at(-1) ?? opening}
+                progress={progress?.archive === opening ? progress : null}
+              />
+            )}
+            {!opening && place.kind === 'viewer' && <DocumentView root={root} entry={place.entry} />}
+            {/* Sections stay mounted once opened: what is selected and scrolled in them is there when one comes back. */}
+            {sections.map(({ id }) =>
+              visited.has(id) ? (
+                <Activity
+                  key={`${root}:${id}`}
+                  mode={!opening && section === id && !inSection?.item ? 'visible' : 'hidden'}
+                >
+                  {page(id)}
+                </Activity>
+              ) : null,
+            )}
+            {!opening && inSection?.item && item(inSection)}
+            {!opening && section === 'explorer' && place.kind !== 'viewer' && (
+              <FileList
+                entries={visible}
+                selected={selected}
+                onSelect={select}
+                onActivate={activate}
+                onUp={goUp}
+                empty={empty}
+                onMenu={openMenu}
+              />
+            )}
+            {!opening && place.kind !== 'viewer' && selectedEntry && (
+              <PropertiesPanel
+                root={root}
+                entry={selectedEntry}
+                onOpen={(entry) => {
+                  // The pane's Open shows the item itself, a search result included; folders and archives open as lists.
+                  if (isViewable(entry)) view(entry);
+                  else activate(entry);
+                }}
+              />
+            )}
+          </div>
+        ) : (
+          <EmptyState error={notice?.tone === 'error' ? notice.text : null} onOpen={() => void chooseGameFolder()} />
+        )}
+        <StatusBar
+          shown={shown}
+          onExport={
+            section === 'explorer' && place?.kind !== 'viewer' && visible.some((entry) => entry.kind === 'resource')
+              ? () => setExporting(visible)
+              : null
+          }
+          notice={listing ? notice : null}
+          onDismiss={() => setNotice(null)}
+          index={indexText}
+        />
+        {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
+        {exporting && root && <ExportDialog root={root} entries={exporting} onClose={() => setExporting(null)} />}
+        {help && <HelpDialog root={root} onClose={() => setHelp(false)} />}
+      </div>
+    </GameRootContext.Provider>
   );
 }

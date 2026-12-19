@@ -1,8 +1,13 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { useEffect, useMemo, useState } from 'react';
+import { Download } from 'lucide-react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 
+import { type Outcome, runExport } from '../lib/actions';
+import { saveMaterialTextures } from '../lib/export';
+import { GameRootContext } from '../lib/gameRoot';
 import { type MaterialReport, modelMaterials } from '../lib/model';
 import type { SceneHandle } from '../lib/scene';
+import { SavedNote } from './copy';
 
 type Loaded =
   | { state: 'loading' }
@@ -17,6 +22,11 @@ const MISSING = 'not in any ttpf store';
  * such description (`glb` null for an assembly): their materials are read from the model on screen (`handle`).
  */
 export function MaterialsPanel({ glb, handle }: { glb: string | null; handle: SceneHandle | null }) {
+  const root = useContext(GameRootContext);
+  const [format, setFormat] = useState<'png' | 'dds'>('dds');
+  const [material, setMaterial] = useState<number | null>(null);
+  const [saved, setSaved] = useState<Outcome | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const onScreen = useMemo(() => handle?.materials() ?? [], [handle]);
 
@@ -26,6 +36,8 @@ export function MaterialsPanel({ glb, handle }: { glb: string | null; handle: Sc
       return;
     }
     let current = true;
+    setMaterial(null);
+    setSaved(null);
     setLoaded({ state: 'loading' });
     modelMaterials(glb).then(
       (materials) => current && setLoaded({ state: 'ready', materials }),
@@ -55,10 +67,51 @@ export function MaterialsPanel({ glb, handle }: { glb: string | null; handle: Sc
         )}
         {loaded.state === 'ready' && materials.length > 0 && (
           <p className="text-muted-foreground">
-            {materials.length} materials · {slots.length} textures
-            {missing > 0 && <span className="text-warning"> · {missing} not found</span>}
+            {materials.length} materials · {slots.length} texture references
+            {missing > 0 && <span className="text-warning"> · {missing} unresolved references</span>}
           </p>
         )}
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          <select
+            aria-label="Texture export format"
+            value={format}
+            onChange={(event) => setFormat(event.target.value === 'dds' ? 'dds' : 'png')}
+            className="h-6 rounded-sm border border-border bg-background px-1 text-foreground"
+          >
+            <option value="png">PNG</option>
+            <option value="dds">DDS (native)</option>
+          </select>
+          <select
+            aria-label="Material to export"
+            value={material ?? 'all'}
+            onChange={(event) => setMaterial(event.target.value === 'all' ? null : Number(event.target.value))}
+            className="h-6 min-w-0 rounded-sm border border-border bg-background px-1 text-foreground"
+          >
+            <option value="all">All materials</option>
+            {materials.map((item) => (
+              <option key={item.index} value={item.index}>
+                Material {item.index + 1}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!root || !glb || materials.length === 0 || exporting}
+            className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted disabled:opacity-35"
+            title="Export unique texture references and one metadata manifest; unavailable native data is reported"
+            onClick={() => {
+              if (!root || !glb) return;
+              setExporting(true);
+              runExport(
+                () => saveMaterialTextures(root, glb, format, material).finally(() => setExporting(false)),
+                setSaved,
+              );
+            }}
+          >
+            <Download className="size-3.5" /> {exporting ? 'Exporting…' : 'Export textures'}
+          </button>
+        </div>
+        <SavedNote outcome={saved} className="mt-1" />
       </header>
       <div className="flex-1 overflow-auto text-xs">
         {loaded.state === 'loading' && <p className="px-3 py-2 text-muted-foreground">Reading…</p>}
@@ -100,8 +153,9 @@ export function MaterialsPanel({ glb, handle }: { glb: string | null; handle: Sc
           ))}
         {missing > 0 && (
           <p className="border-b border-border px-3 py-2 text-warning">
-            “{MISSING}”: the texture store holding it (`data/ttdb`, or a pack&apos;s `data/ttdb`) is missing or still
-            incomplete. Stores are opened once per run: restart OpenVI after they finish downloading.
+            “{MISSING}”: this reference was not found in the stores OpenVI opened. A store may be missing, unreadable or
+            incomplete; this does not prove the texture is absent from your install. Stores are opened once per run:
+            restart after changing stores or switching game folders.
           </p>
         )}
         {materials.map((material) => (
@@ -128,6 +182,14 @@ export function MaterialsPanel({ glb, handle }: { glb: string | null; handle: Sc
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
+                    {slot.textureHash && (
+                      <span
+                        className="block truncate font-mono text-muted-foreground select-text"
+                        title="Original texture reference hash"
+                      >
+                        {slot.textureHash}
+                      </span>
+                    )}
                     <span
                       className={`block truncate ${slot.status.startsWith('ok') ? 'text-muted-foreground' : 'text-warning'}`}
                       title={slot.status}

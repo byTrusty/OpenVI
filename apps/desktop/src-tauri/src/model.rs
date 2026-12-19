@@ -13,6 +13,7 @@ use crate::{index, scans};
 
 /// The GLB of the model at `resource` (`<archive>#<offset in hex>`), which must be inside `root`.
 fn model(root: &Path, work: &Path, resource: &str) -> Result<PathBuf> {
+    crate::storage::check_budget(work)?;
     let (archive, offset) = resource
         .rsplit_once('#')
         .with_context(|| format!("{resource} is not a resource path"))?;
@@ -29,6 +30,7 @@ fn model(root: &Path, work: &Path, resource: &str) -> Result<PathBuf> {
 
 /// The GLB of vehicle `name` in configuration `config`; scans the vehicle models first when needed.
 fn vehicle(root: &Path, work: &Path, name: &str, config: usize, reporter: &Reporter) -> Result<PathBuf> {
+    crate::storage::check_budget(work)?;
     let models = root.join(VEHICLE_MODELS);
     if models.is_file() {
         // One scan per archive at a time; vehicle_glb then reads it from the cache.
@@ -38,12 +40,30 @@ fn vehicle(root: &Path, work: &Path, name: &str, config: usize, reporter: &Repor
     vehicle_glb(root, work, name, config, |_, _, _| {})
 }
 
+/// The original high-detail vehicle resource, using the same model exporter as Explorer.
+#[tauri::command]
+pub async fn vehicle_model_preview(app: AppHandle, root: PathBuf, name: String) -> Result<PathBuf, String> {
+    let root = index::canonical_root(&root)?;
+    let work = index::work_dir(&app)?;
+    let reporter = Reporter::new(app);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::storage::check_budget(&work)?;
+        let models = root.join(VEHICLE_MODELS);
+        scans::scan_reported(&models, VEHICLE_MODELS, &work.join("index"), &reporter)?;
+        reporter.step(format!("Opening {name} from {VEHICLE_MODELS}…"));
+        openvi_formats::model::vehicle_model_glb(&root, &work, &name)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("{error:#}"))
+}
+
 /// The materials of the exported GLB `glb`, which must be an export inside `work`.
 fn materials(work: &Path, glb: &Path) -> Result<Vec<MaterialReport>> {
     let work = dunce::canonicalize(work)?;
     let glb = dunce::canonicalize(glb)?;
     ensure!(
-        ["models", "vehicles", "characters"]
+        ["models", "vehicles", "characters", "weapons"]
             .iter()
             .any(|folder| glb.starts_with(work.join(folder))),
         "{} is not a model export",

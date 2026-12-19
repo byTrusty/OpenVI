@@ -10,9 +10,15 @@ export function vehiclePreview(root: string, name: string, config: number): Prom
   return invoke<string>('vehicle_preview', { root, name, config });
 }
 
+/** The vehicle's original _hi model in levels.rpf, falling back to its base model. Accepts a name or model hash. */
+export function vehicleModelPreview(root: string, name: string): Promise<string> {
+  return invoke<string>('vehicle_model_preview', { root, name });
+}
+
 /** One texture slot of a material, as the exporter resolved it. */
 export type TextureSlot = {
   slot: string;
+  textureHash: string | null;
   role: string | null;
   /** `ok`, `not in any ttpf store` (its store is missing or incomplete), `embedded in the model`... */
   status: string;

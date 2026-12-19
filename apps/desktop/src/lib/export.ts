@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 
+import type { ExportDestination } from './actions';
 import type { Entry } from './fs';
 
 /** Asks where to save the resource at `path` (`<archive>#<offset>`) and writes it there, inflated. */
@@ -36,10 +37,35 @@ export async function saveTextures(root: string, path: string, format: 'png' | '
 }
 
 /** Asks for a folder and copies the model export (GLB and textures) `glb` into it; returns where it went. */
-export async function saveModel(glb: string): Promise<string | null> {
+export async function saveModel(root: string, glb: string): Promise<ExportDestination | null> {
   const dest = await open({ title: 'Export model to folder', directory: true });
   if (typeof dest !== 'string') return null;
-  return invoke<string>('save_model', { glb, dest });
+  const report = await invoke<{ path: string; warnings: string[] }>('save_model', { root, glb, dest });
+  return { path: report.path, warning: report.warnings.join(' ') || undefined };
+}
+
+/** Export unique native material texture references without copying the model. */
+export async function saveMaterialTextures(
+  root: string,
+  glb: string,
+  format: 'png' | 'dds',
+  material: number | null = null,
+): Promise<ExportDestination | null> {
+  const folder = await open({ title: 'Export model textures', directory: true });
+  if (typeof folder !== 'string') return null;
+  const report = await invoke<{ written: number; failed: string[] }>('save_material_textures', {
+    root,
+    glb,
+    folder,
+    format,
+    material,
+  });
+  return {
+    path: folder,
+    warning: report.failed.length
+      ? report.written + ' textures exported; ' + report.failed.length + ' unavailable. See the texture manifest.'
+      : undefined,
+  };
 }
 
 /** The form a batch gives each resource. */

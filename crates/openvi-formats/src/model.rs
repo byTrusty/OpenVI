@@ -1,7 +1,7 @@
 //! 3D models as glTF binaries (GLB), exported by SixNG into the work folder for the model view.
 //!
 //! A GLB references its textures as PNG files beside it, so callers load it from disk (not from memory) for the
-//! relative paths to resolve. Exports are kept: opening a model again reads the files already there.
+//! relative paths to resolve. The desktop supplies a disposable session folder, removed when it exits.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -164,6 +164,35 @@ pub fn model_glb(game_root: &Path, work_dir: &Path, archive_id: &str, offset: u6
     bail!("SixNG exported no mesh for this model")
 }
 
+/// Find the same resource a user opens in Explorer: prefer the high-detail model, then the plain model.
+/// A catalog built before levels.rpf was scanned may know only the base model's hash.
+fn vehicle_model_entry<'a>(entries: &'a [sixng_core::scan::Entry], query: &str) -> Result<&'a sixng_core::scan::Entry> {
+    let query = query.trim().to_ascii_lowercase();
+    let query = query.strip_suffix("_hi").unwrap_or(&query);
+    let hash = (query.len() == 8)
+        .then(|| u32::from_str_radix(query, 16).ok())
+        .flatten();
+    entries.iter().filter(|entry| matches!(entry.rtype.as_deref(), Some("ft" | "dr")))
+        .filter_map(|entry| {
+            let name = entry.name.as_deref()?.to_ascii_lowercase();
+            let hi = name.ends_with("_hi");
+            let stem = name.strip_suffix("_hi").unwrap_or(&name);
+            let matched = stem == query || hash.is_some_and(|hash| sixng_core::meta7a::joaat(stem) == hash);
+            matched.then_some((hi, entry))
+        })
+        .max_by_key(|(hi, entry)| (*hi, entry.usize, std::cmp::Reverse(entry.off)))
+        .map(|(_, entry)| entry)
+        .with_context(|| format!("no high-detail or base model for {query} in {VEHICLE_MODELS}; open levels.rpf to inspect the available resources"))
+}
+
+/// Open a vehicle's original model directly from levels.rpf, through the Explorer model export path.
+/// This does not require a vehicle configuration, display name, handling table or wheel assembly.
+pub fn vehicle_model_glb(game_root: &Path, work_dir: &Path, query: &str) -> Result<PathBuf> {
+    let index = crate::index_cache::load(&work_dir.join("index"), VEHICLE_MODELS)?;
+    let entry = vehicle_model_entry(&index.entries, query)?;
+    model_glb(game_root, work_dir, VEHICLE_MODELS, entry.off)
+}
+
 /// Vehicle `model` (its model name, as in the vehicle catalog) in configuration `config`, wheels fitted, as a GLB file.
 ///
 /// Scans `levels.rpf` first if needed (`progress`), and builds the vehicle tables if the catalog was not built yet.
@@ -200,7 +229,7 @@ pub fn vehicle_glb(
         vehicles::build(&workspace, &catalog)?;
     }
     let all: Value = serde_json::from_slice(&std::fs::read(&tables)?)?;
-    let vehicle = all["vehicles"]
+    let mut vehicle = all["vehicles"]
         .as_array()
         .into_iter()
         .flatten()
@@ -208,8 +237,13 @@ pub fn vehicle_glb(
             v["model"]
                 .as_str()
                 .is_some_and(|name| name.eq_ignore_ascii_case(&model))
+                || v["model_hash"].as_str().is_some_and(|hash| {
+                    hash.eq_ignore_ascii_case(&format!("{:08x}", sixng_core::meta7a::joaat(&model)))
+                })
         })
+        .cloned()
         .with_context(|| format!("no vehicle named {model} in the vehicle tables"))?;
+    vehicle["model"] = model.clone().into();
 
     let models = game_root.join(VEHICLE_MODELS);
     anyhow::ensure!(models.is_file(), "{} has no {VEHICLE_MODELS}", game_root.display());
@@ -222,7 +256,7 @@ pub fn vehicle_glb(
         vehexport::export_vehicle(
             &archive,
             &index,
-            vehicle,
+            &vehicle,
             config,
             &[],
             &[],
@@ -244,6 +278,8 @@ pub fn vehicle_glb(
 pub struct TextureSlot {
     /// The slot's name (`diffusetex`...), else its hash.
     pub slot: String,
+    /// Original texture reference, for distinguishing repeated slots and diagnosing unresolved hashes.
+    pub texture_hash: Option<String>,
     /// What the texture is guessed to be: colour, normal, data...
     pub role: Option<String>,
     /// `ok`, `not in any ttpf store` (its store is missing or incomplete), `embedded in the model`...
@@ -297,6 +333,7 @@ pub fn material_report(glb: &Path) -> Result<Vec<MaterialReport>> {
                 .flatten()
                 .map(|(slot, texture)| TextureSlot {
                     slot: slot.clone(),
+                    texture_hash: text(&texture["texture_hash"]),
                     role: text(&texture["role"]),
                     status: text(&texture["status"]).unwrap_or_else(|| "unknown".into()),
                     file: texture["file"].as_str().and_then(resolve),
@@ -327,7 +364,7 @@ mod tests {
             json!({ "materials": [{
                 "index": 0, "shader": "vehicle_paint", "class": "car_paint",
                 "textures": {
-                    "diffusetex": { "file": "textures/ttpf/aa.png", "role": "colour (sRGB)", "status": "ok", "width": 64 },
+                    "diffusetex": { "file": "textures/ttpf/aa.png", "texture_hash": "00000000000000aa", "role": "colour (sRGB)", "status": "ok", "width": 64 },
                     "bumptex": { "status": "not in any ttpf store", "role": "normal" }
                 }
             }]})
@@ -343,6 +380,7 @@ mod tests {
         let report = report.unwrap();
         assert_eq!(report.len(), 1);
         assert_eq!(report[0].class.as_deref(), Some("car_paint"));
+        assert_eq!(report[0].textures[1].texture_hash.as_deref(), Some("00000000000000aa"));
         let slots: Vec<_> = report[0]
             .textures
             .iter()
@@ -440,6 +478,32 @@ mod tests {
         assert!(before.starts_with("10-") && after.starts_with("20-"));
         assert_eq!(missing, "missing");
         assert!(up_to_date && no_output);
+    }
+
+    #[test]
+    fn vehicle_catalog_opens_the_high_detail_resource_by_name_or_hash() {
+        let (root, offsets) = game("vehicle-resource-link");
+        let index = crate::index_cache::load(&root.join("work/index"), "common.rpf").unwrap();
+        let seed = index.entries.iter().find(|entry| entry.off == offsets[3]).unwrap();
+        let mut base = seed.clone();
+        base.name = Some("synthetic_coupe".into());
+        base.off = 10;
+        base.usize = 9000;
+        let mut high = base.clone();
+        high.name = Some("SYNTHETIC_COUPE_HI".into());
+        high.off = 20;
+        high.usize = 1000;
+        let mut larger_high = high.clone();
+        larger_high.off = 30;
+        larger_high.usize = 2000;
+        let entries = vec![base.clone(), high, larger_high];
+        assert_eq!(vehicle_model_entry(&entries, "synthetic_coupe").unwrap().off, 30);
+        assert_eq!(vehicle_model_entry(&entries, "synthetic_coupe_hi").unwrap().off, 30);
+        let hash = format!("{:08x}", sixng_core::meta7a::joaat("synthetic_coupe"));
+        assert_eq!(vehicle_model_entry(&entries, &hash).unwrap().off, 30);
+        assert_eq!(vehicle_model_entry(&[base], "synthetic_coupe").unwrap().off, 10);
+        assert!(vehicle_model_entry(&entries, "not_a_car").is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

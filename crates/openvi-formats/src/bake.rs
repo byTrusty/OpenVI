@@ -1,9 +1,10 @@
 //! Models of the world made ready for the GPU: the vertices of each as one block of bytes, and its colour textures as
-//! compressed blocks, so that the view uploads them as they are (no glTF and no PNG to read there). Baked once from the
-//! exported GLB into `<work>/world`.
+//! compressed blocks, so the view uploads them as they are. Intermediate exports are disposable; textures wait in
+//! a bounded memory queue until uploaded, rather than being saved to disk.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
@@ -46,12 +47,34 @@ struct Part {
     indices: Vec<u32>,
 }
 
-/// Version of what is baked: a change here bakes everything anew.
-const VERSION: &str = "bake1";
+const PENDING_LIMIT: usize = 128 * 1024 * 1024;
 
-/// Where models and textures are baked.
-pub fn folder(work_dir: &Path) -> PathBuf {
-    work_dir.join("world").join(VERSION)
+#[derive(Default)]
+struct Textures {
+    pending: HashMap<u64, Vec<u8>>,
+    delivered: HashSet<u64>,
+    bytes: usize,
+}
+
+fn textures() -> &'static Mutex<HashMap<PathBuf, Textures>> {
+    static TEXTURES: OnceLock<Mutex<HashMap<PathBuf, Textures>>> = OnceLock::new();
+    TEXTURES.get_or_init(Default::default)
+}
+
+/// Start a fresh map view; no baked meshes or textures survive reopening it.
+pub fn reset(work_dir: &Path) {
+    textures()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(work_dir.to_path_buf(), Textures::default());
+}
+
+/// Drop a closed view's pending uploads. Late model requests cannot recreate it.
+pub fn release(work_dir: &Path) {
+    textures()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .remove(work_dir);
 }
 
 fn hash(bytes: &[u8]) -> u64 {
@@ -60,38 +83,39 @@ fn hash(bytes: &[u8]) -> u64 {
     })
 }
 
-fn texture_file(work_dir: &Path, key: u64) -> PathBuf {
-    folder(work_dir).join("textures").join(format!("{key:016x}.blocks"))
-}
-
-/// A baked texture: a byte of format ([`Block`]), one of its side (index in [`SIDES`]), two spare, then every mip from
-/// the largest to 16 pixels.
+/// Consume a queued texture after sending it to the map's GPU uploader.
 pub fn texture(work_dir: &Path, key: u64) -> Result<Vec<u8>> {
-    let file = texture_file(work_dir, key);
-    std::fs::read(&file).with_context(|| format!("no baked texture {key:016x}"))
+    let mut held = textures().lock().unwrap_or_else(|poison| poison.into_inner());
+    let queue = held.get_mut(work_dir).context("Map texture upload queue is closed")?;
+    let bytes = queue
+        .pending
+        .remove(&key)
+        .with_context(|| format!("no queued texture {key:016x}"))?;
+    queue.bytes -= bytes.len();
+    queue.delivered.insert(key);
+    Ok(bytes)
 }
 
-/// The model in the GLB at `glb`, baked: `None` when it has nothing to draw. `far` bakes smaller textures.
+/// The model in the GLB at glb, baked without saving another mesh copy.
 pub fn model(game_root: &Path, work_dir: &Path, glb: &Path, far: bool) -> Result<Option<Vec<u8>>> {
-    let modified = std::fs::metadata(glb)?
-        .modified()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let key = hash(format!("{}|{modified}|{far}", glb.display()).as_bytes());
-    let file = folder(work_dir).join("models").join(format!("{key:016x}.mesh"));
-    if let Ok(bytes) = std::fs::read(&file) {
-        return Ok((!bytes.is_empty()).then_some(bytes));
-    }
     let bytes = std::fs::read(glb)?;
+    let mut queue_error = None;
     let parts = parts(&bytes, |uri, alpha| {
         let path = beside(glb, uri);
-        // One that does not bake is drawn in its plain colour.
-        bake_texture(game_root, work_dir, &path, alpha, if far { 256 } else { 512 }).unwrap_or_default()
+        match bake_texture(game_root, work_dir, &path, alpha, if far { 256 } else { 512 }) {
+            Ok(key) => key,
+            Err(error) => {
+                if error.to_string().starts_with("Map texture upload queue") {
+                    queue_error = Some(error);
+                }
+                0
+            }
+        }
     })?;
-    let baked = if parts.is_empty() { Vec::new() } else { pack(&parts) };
-    std::fs::create_dir_all(file.parent().context("no folder")?)?;
-    std::fs::write(&file, &baked)?;
-    Ok((!baked.is_empty()).then_some(baked))
+    if let Some(error) = queue_error {
+        return Err(error);
+    }
+    Ok((!parts.is_empty()).then(|| pack(&parts)))
 }
 
 /// `uri` resolved beside the GLB.
@@ -315,7 +339,7 @@ impl<'a> Glb<'a> {
 }
 
 /// The parts of a GLB; `texture` gives the key of an image (by its URI, and whether its alpha matters).
-fn parts(bytes: &[u8], texture: impl Fn(&str, bool) -> u64) -> Result<Vec<Part>> {
+fn parts(bytes: &[u8], mut texture: impl FnMut(&str, bool) -> u64) -> Result<Vec<Part>> {
     let glb = Glb::read(bytes)?;
     let mut parts: HashMap<(Kind, bool, u64), Part> = HashMap::new();
     let mut keys: HashMap<(String, bool), u64> = HashMap::new();
@@ -451,27 +475,40 @@ fn face(part: &mut Part, first: usize, count: usize) {
 /// own blocks when they fit; the others are compressed here.
 fn bake_texture(game_root: &Path, work_dir: &Path, png: &Path, alpha: bool, most: u32) -> Result<u64> {
     let name = png.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let key = hash(format!("{}|{alpha}|{most}", png.display()).as_bytes()) | 1;
-    let file = texture_file(work_dir, key);
-    if file.is_file() {
-        return Ok(key);
-    }
-    let direct = (name.len() == 16)
+    let stored = (name.len() == 16)
         .then(|| u64::from_str_radix(&name, 16).ok())
-        .flatten()
-        .and_then(|stored| from_store(game_root, stored, most));
+        .flatten();
+    // Scratch paths change for every batch. Content identities must remain stable across batches.
+    let identity = match stored {
+        Some(stored) => stored,
+        None => hash(&std::fs::read(png)?),
+    };
+    let key = hash(format!("{identity:016x}|{alpha}|{most}").as_bytes()) | 1;
+    {
+        let held = textures().lock().unwrap_or_else(|poison| poison.into_inner());
+        ensure!(held.contains_key(work_dir), "Map texture upload queue is closed");
+        if held
+            .get(work_dir)
+            .is_some_and(|queue| queue.pending.contains_key(&key) || queue.delivered.contains(&key))
+        {
+            return Ok(key);
+        }
+    }
+    let direct = stored.and_then(|stored| from_store(game_root, stored, most));
     let bytes = match direct {
         Some(bytes) => bytes,
         None => compressed(png, alpha, most)?,
     };
-    std::fs::create_dir_all(file.parent().context("no folder")?)?;
-    // Written aside and renamed: another thread may bake the same one.
-    let aside = file.with_extension(format!("{:?}", std::thread::current().id()).replace(['(', ')'], ""));
-    std::fs::write(&aside, bytes)?;
-    if std::fs::rename(&aside, &file).is_err() {
-        let _ = std::fs::remove_file(&aside);
+    let mut held = textures().lock().unwrap_or_else(|poison| poison.into_inner());
+    let queue = held.get_mut(work_dir).context("Map texture upload queue is closed")?;
+    if !queue.pending.contains_key(&key) && !queue.delivered.contains(&key) {
+        ensure!(
+            queue.bytes + bytes.len() <= PENDING_LIMIT,
+            "Map texture upload queue reached 128 MiB; reopen the map to retry"
+        );
+        queue.bytes += bytes.len();
+        queue.pending.insert(key, bytes);
     }
-    ensure!(file.is_file(), "the texture could not be written");
     Ok(key)
 }
 
@@ -608,6 +645,34 @@ mod tests {
         });
         assert!(parts(&triangle(&material), |_, _| 0).unwrap().is_empty());
         assert!(parts(b"not a GLB", |_, _| 0).is_err());
+    }
+
+    #[test]
+    fn upload_queue_reuses_identity_without_writing_texture_copies() {
+        let root = std::env::temp_dir().join(format!("openvi-queue-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("first")).unwrap();
+        std::fs::create_dir_all(root.join("second")).unwrap();
+        let first = root.join("first/a.png");
+        let second = root.join("second/b.png");
+        image::RgbaImage::from_pixel(32, 32, image::Rgba([10, 20, 30, 255]))
+            .save(&first)
+            .unwrap();
+        std::fs::copy(&first, &second).unwrap();
+        let work = root.join("work");
+        reset(&work);
+        let key = bake_texture(&root, &work, &first, false, 512).unwrap();
+        assert_eq!(bake_texture(&root, &work, &second, false, 512).unwrap(), key);
+        assert!(!texture(&work, key).unwrap().is_empty());
+        // Delivered textures stay on the GPU, without retaining a second CPU copy.
+        assert_eq!(bake_texture(&root, &work, &first, false, 512).unwrap(), key);
+        assert!(texture(&work, key).is_err());
+        assert!(!work.exists());
+        reset(&work);
+        assert_eq!(bake_texture(&root, &work, &first, false, 512).unwrap(), key);
+        assert!(texture(&work, key).is_ok());
+        release(&work);
+        assert!(bake_texture(&root, &work, &first, false, 512).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

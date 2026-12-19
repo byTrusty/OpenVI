@@ -11,7 +11,7 @@ use sixng_core::meta7a::Meta;
 use sixng_core::resource::Resource;
 use sixng_core::{bounds, navmesh, pso, rbf, scan, texture};
 
-use crate::{TextPreview, cached_entry};
+use crate::{TextPreview, cached_entry, texture_data};
 
 /// The form a batch gives each resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +45,22 @@ pub fn file_name(name: &str) -> String {
     if clean.is_empty() {
         "unnamed".into()
     } else {
-        clean.to_owned()
+        let device = clean
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .trim_end()
+            .to_ascii_uppercase();
+        if matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (device.len() == 4
+                && (device.starts_with("COM") || device.starts_with("LPT"))
+                && device.as_bytes()[3].is_ascii_digit()
+                && device.as_bytes()[3] != b'0')
+        {
+            format!("_{clean}")
+        } else {
+            clean.to_owned()
+        }
     }
 }
 
@@ -147,24 +162,48 @@ pub fn object_glb(path: &Path, archive_id: &str, work_dir: &Path, offset: u64) -
     Ok(Some(ObjectModel { glb: file, kind }))
 }
 
-/// Writes texture `info` of `resource` to `dest`, as DDS (every mip that can be untiled) or PNG by its extension.
-fn write_texture(resource: &Resource, info: &texture::TexInfo, dest: &Path) -> Result<()> {
-    if dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("dds")) {
-        // One-row textures (tint palettes) are stored linear.
-        let (format, first) = texture::mip0_linear(resource, info, info.height == 1)?;
+/// Writes a texture without recompressing its DDS blocks. Returns the number of exported mips.
+pub(crate) fn write_texture(resource: &Resource, info: &texture::TexInfo, dest: &Path) -> Result<u32> {
+    let extension = dest.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    ensure!(
+        extension.eq_ignore_ascii_case("png") || extension.eq_ignore_ascii_case("dds"),
+        "textures are written as PNG or DDS"
+    );
+    let (format, first, ..) = texture_data::linear(resource, info, 0)?;
+    if extension.eq_ignore_ascii_case("dds") {
         let mut mips = vec![first];
         for mip in 1..texture::exportable_mips(info) {
-            // A mip that cannot be read ends the chain: the file stays valid with the ones before it.
-            let Ok((_, data, ..)) = texture::mip_linear(resource, info, mip) else {
-                break;
-            };
-            mips.push(data);
+            // A promised readable level that is missing is an error; do not hide damaged input.
+            mips.push(texture_data::linear(resource, info, mip)?.1);
         }
-        return texture::save_dds_mips(dest, info, format, &mips);
+        std::fs::write(dest, texture_data::dds(info, &mips)?)?;
+        return Ok(mips.len() as u32);
     }
-    let (format, data) = texture::mip0_linear(resource, info, info.height == 1)?;
-    let rgba = texture::to_rgba(format, &data, info.width, info.height)?;
-    texture::save_png(dest, &rgba, info.width, info.height)
+    let rgba = texture::to_rgba(format, &first, info.width, info.height)?;
+    texture::save_png(dest, &rgba, info.width, info.height)?;
+    Ok(1)
+}
+
+pub(crate) fn texture_record(info: &texture::TexInfo, file: &Path, exported_mips: u32) -> serde_json::Value {
+    serde_json::json!({
+        "original": info,
+        "file": file.file_name().map(|name| name.to_string_lossy()),
+        "exportedMips": exported_mips,
+        "mipsComplete": exported_mips == info.mips,
+        "note": "PNG is an RGBA8 rendering of mip 0; DDS keeps the original DXGI format and readable mip payloads. Packed lower embedded mips are not inferred.",
+    })
+}
+
+/// A unique name on case-insensitive filesystems, including names already in the output folder.
+pub(crate) fn texture_file(name: &str, extension: &str, taken: &mut HashSet<String>) -> String {
+    let stem = file_name(name);
+    let mut candidate = format!("{stem}.{extension}");
+    let mut suffix = 1;
+    while !taken.insert(candidate.to_lowercase()) {
+        candidate = format!("{stem}_{suffix}.{extension}");
+        suffix += 1;
+    }
+    candidate
 }
 
 /// Writes texture `index` of the resource at `offset` to `dest`, as DDS or PNG by its extension.
@@ -182,7 +221,26 @@ pub fn save_texture(
         .into_iter()
         .nth(index)
         .with_context(|| format!("no texture {index} in the resource at {offset:#x}"))?;
-    write_texture(&resource, &info, dest)
+    let mips = write_texture(&resource, &info, dest)?;
+    static METADATA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = METADATA.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let sidecar = dest.parent().unwrap_or(Path::new(".")).join("texture-exports.json");
+    let mut records: serde_json::Map<String, serde_json::Value> = if sidecar.is_file() {
+        serde_json::from_slice(&std::fs::read(&sidecar)?)?
+    } else {
+        serde_json::Map::new()
+    };
+    let record = serde_json::json!({ "schemaVersion": 1, "archive": archive_id, "offset": format!("{offset:x}"),
+        "texture": texture_record(&info, dest, mips) });
+    records.insert(
+        dest.file_name()
+            .context("texture has no filename")?
+            .to_string_lossy()
+            .into_owned(),
+        record,
+    );
+    std::fs::write(sidecar, serde_json::to_vec_pretty(&records)?)?;
+    Ok(())
 }
 
 /// Writes every texture of the resource at `offset` into `folder`, named after themselves; returns how many, and the
@@ -204,18 +262,32 @@ pub fn save_textures(
     let resource = Resource::load(path, &entry)?;
     let textures = texture::find_textures(&resource);
     std::fs::create_dir_all(folder)?;
-    let mut taken = HashSet::new();
+    let mut taken: HashSet<String> = std::fs::read_dir(folder)?
+        .map(|entry| entry.map(|e| e.file_name().to_string_lossy().to_lowercase()))
+        .collect::<std::io::Result<_>>()?;
     let mut failed = Vec::new();
+    let mut records = Vec::new();
     let mut written = 0;
-    for (index, info) in textures.iter().enumerate() {
-        let mut name = file_name(&info.name);
-        if info.name.is_empty() || !taken.insert(name.clone()) {
-            name = format!("{name}_{index}");
+    for info in &textures {
+        let name = texture_file(&info.name, extension, &mut taken);
+        let dest = folder.join(&name);
+        match write_texture(&resource, info, &dest) {
+            Ok(mips) => {
+                written += 1;
+                records.push(texture_record(info, &dest, mips));
+            }
+            Err(error) => {
+                let message = format!("{name}: {error:#}");
+                records.push(serde_json::json!({ "original": info, "error": message }));
+                failed.push(message);
+            }
         }
-        match write_texture(&resource, info, &folder.join(format!("{name}.{extension}"))) {
-            Ok(()) => written += 1,
-            Err(error) => failed.push(format!("{name}: {error:#}")),
-        }
+    }
+    if !textures.is_empty() {
+        let manifest = texture_file("textures", "json", &mut taken);
+        let report = serde_json::json!({ "schemaVersion": 1, "archive": archive_id,
+            "offset": format!("{offset:x}"), "scope": "embedded", "textures": records });
+        std::fs::write(folder.join(manifest), serde_json::to_vec_pretty(&report)?)?;
     }
     Ok((written, failed))
 }
@@ -291,7 +363,7 @@ pub fn save_as(source: &Source, format: Format, folder: &Path, name: &str) -> Re
             if written == 0 {
                 let _ = std::fs::remove_dir(&target);
             }
-            ensure!(written > 0 || failed.is_empty(), "{}", failed.join("; "));
+            ensure!(failed.is_empty(), "{written} textures written; {}", failed.join("; "));
             Ok((written > 0).then_some(target))
         }
         Format::Glb => {
@@ -310,14 +382,19 @@ pub fn save_as(source: &Source, format: Format, folder: &Path, name: &str) -> Re
                 return Ok(Some(dest));
             }
             // The GLB names its textures by relative path: its folder goes as a whole.
-            let source = glb.parent().context("the export has no folder")?;
             let target = folder.join(&name);
             let target = if target.exists() {
                 folder.join(format!("{name}_{offset:x}"))
             } else {
                 target
             };
-            copy_tree(source, &target)?;
+            let report = crate::material_export::save_package(game_root, work_dir, &glb, &target)?;
+            ensure!(
+                report.warnings.is_empty(),
+                "Model exported to {}. {}",
+                target.display(),
+                report.warnings.join(" ")
+            );
             Ok(Some(target))
         }
     }
@@ -374,12 +451,28 @@ mod tests {
         let file =
             |extension: &str| std::fs::read(out.join(format!("{}.{extension}", fixtures::TEXTURE_NAME))).unwrap();
         let (png_bytes, dds_bytes) = (file("png"), file("dds"));
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(out.join("textures.json")).unwrap()).unwrap();
+        assert_eq!(manifest["textures"][0]["original"]["name"], fixtures::TEXTURE_NAME);
+        assert_eq!(manifest["textures"][0]["original"]["dxgi_format"], 87);
+        assert_eq!(manifest["textures"][0]["mipsComplete"], true);
+        let again = save_textures(&archive, "common.rpf", &cache, offsets[4], &out, Format::Png).unwrap();
+        assert_eq!(again.0, 1);
+        assert!(out.join(format!("{}_1.png", fixtures::TEXTURE_NAME)).is_file());
+        let image = image::load_from_memory_with_format(&png_bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(image.dimensions(), (64, 64));
+        assert_eq!(image.get_pixel(0, 0).0, [0xf0, 0x80, 0x10, 0xff]);
         std::fs::remove_dir_all(&root).unwrap();
 
         assert_eq!((png, dds), ((1, vec![]), (1, vec![])));
         assert!(refused);
         assert!(png_bytes.starts_with(b"\x89PNG"));
         assert!(dds_bytes.starts_with(b"DDS "));
+        let word = |at| u32::from_le_bytes(dds_bytes[at..at + 4].try_into().unwrap());
+        assert_eq!(word(8) & (0x8 | 0x80000), 0x8, "uncompressed DDS must use row pitch");
+        assert_eq!(word(20), u32::from(fixtures::TEXTURE_SIZE) * 4);
     }
 
     #[test]
@@ -410,7 +503,52 @@ mod tests {
     }
 
     #[test]
+    fn single_exports_keep_metadata_and_reject_unknown_extensions() {
+        let (root, work, offsets) = game("single-metadata");
+        let archive = root.join("common.rpf");
+        let target = root.join("individual.DDS");
+        save_texture(&archive, "common.rpf", &work.join("index"), offsets[4], 0, &target).unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("texture-exports.json")).unwrap()).unwrap();
+        assert_eq!(
+            record["individual.DDS"]["texture"]["original"]["name"],
+            fixtures::TEXTURE_NAME
+        );
+        assert_eq!(record["individual.DDS"]["texture"]["exportedMips"], 1);
+        let wrong = root.join("individual.jpg");
+        assert!(save_texture(&archive, "common.rpf", &work.join("index"), offsets[4], 0, &wrong).is_err());
+        assert!(!wrong.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn packed_mips_are_reported_without_inventing_their_layout() {
+        let info = texture::TexInfo {
+            name: "synthetic".into(),
+            width: 64,
+            height: 64,
+            depth: 1,
+            mips: 7,
+            dxgi_format: 87,
+            format: "B8G8R8A8_UNORM".into(),
+            struct_off: 0,
+            data_off: 0,
+            size_field: 0,
+            swizzle: "unverified".into(),
+        };
+        let record = texture_record(&info, Path::new("synthetic.dds"), 2);
+        assert_eq!(record["original"]["mips"], 7);
+        assert_eq!(record["exportedMips"], 2);
+        assert_eq!(record["mipsComplete"], false);
+    }
+
+    #[test]
     fn file_names_are_safe() {
+        assert_eq!(file_name("CON.png"), "_CON.png");
+        assert_eq!(file_name("lpt9"), "_lpt9");
+        let mut taken = HashSet::from(["body.png".into(), "body_1.png".into()]);
+        assert_eq!(texture_file("BODY", "png", &mut taken), "BODY_2.png");
+        assert_eq!(texture_file("body", "png", &mut taken), "body_3.png");
         assert_eq!(file_name("a/b:c?"), "a_b_c_");
         assert_eq!(file_name(" .. "), "unnamed");
         assert_eq!(file_name("prop_bench_01"), "prop_bench_01");

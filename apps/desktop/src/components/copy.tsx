@@ -41,6 +41,11 @@ export function SavedNote({ outcome, className = '' }: { outcome: Outcome | null
       <span className="min-w-0 truncate select-text" title={path}>
         Saved to {path}
       </span>
+      {outcome.warning && (
+        <span role="status" className="min-w-0 truncate text-warning" title={outcome.warning}>
+          {outcome.warning}
+        </span>
+      )}
       <CopyButton text={path} label="Copy the path" />
       <button
         type="button"

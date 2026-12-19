@@ -24,12 +24,22 @@ mod progress;
 mod resource;
 mod scans;
 mod shaders;
+mod storage;
 mod text;
 mod weapons;
 
+use tauri::Manager;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .setup(|app| {
+            let cache = app.path().app_cache_dir()?;
+            let session = storage::Session::open(&cache, index::adopt_old_scans(&cache))?;
+            app.asset_protocol_scope().allow_directory(session.work(), true)?;
+            app.manage(session);
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
@@ -53,6 +63,7 @@ pub fn run() {
             catalog::save_export,
             model::model_preview,
             model::vehicle_preview,
+            model::vehicle_model_preview,
             model::model_materials,
             characters::characters,
             weapons::weapons,
@@ -68,6 +79,8 @@ pub fn run() {
             map::map_ground_image,
             map::map_grids,
             map::world_tree,
+            map::world_cell,
+            map::release_world,
             map::world_models,
             map::world_textures,
             map::map_shapes,
@@ -112,8 +125,17 @@ pub fn run() {
             export::save_resource,
             export::save_texture,
             export::save_capture,
+            export::save_material_textures,
             export::save_model
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenVI");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenVI");
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::Exit)
+            && let Some(session) = app.try_state::<storage::Session>()
+            && let Err(error) = session.close()
+        {
+            eprintln!("Preview cleanup deferred until next startup: {error:#}");
+        }
+    });
 }

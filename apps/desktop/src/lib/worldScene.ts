@@ -4,8 +4,8 @@
 // map down to one for each block, and up close the entities themselves, streamed by cells. What is far is loaded first,
 // so the whole world is there at once and sharpens around the camera. Coordinates: glTF / three.js Y-up; RAGE world
 // (x, y, z) is (x, z, -y) here.
-import { convertFileSrc } from '@tauri-apps/api/core';
 import * as THREE from 'three';
+import { TransformControls, type TransformControlsMode } from 'three/addons/controls/TransformControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 
 import { type Capturable, pictureOf } from './capture';
@@ -16,6 +16,7 @@ import { loadGlb } from './scene';
 import { Sea } from './sea';
 import { type Cast, walk, type Walker } from './walk';
 import { type Weather, weatherAt } from './weather';
+import { InspectionEdits } from './worldEdits';
 import { type Instance, type Model, type ModelSource, WorldModels } from './worldModels';
 import { select, type Tree } from './worldTree';
 
@@ -35,6 +36,7 @@ export type WorldStatus = {
   waiting: number;
   /** What the backend is preparing (null when idle). */
   fetching: string | null;
+  inspectionChanges: number;
   error: string | null;
 };
 
@@ -68,6 +70,10 @@ export type WorldHandle = {
   setShapes: (kind: ShapeKind, shapes: Shape[] | null, load: (shape: Shape) => Promise<string | null>) => void;
   /** Takes the mark off what was picked. */
   unpick: () => void;
+  setTransformMode: (mode: TransformControlsMode | null) => void;
+  resetSelected: () => void;
+  resetInspection: () => void;
+  hideSelected: () => void;
   capturable: Capturable;
   dispose: () => void;
 };
@@ -77,7 +83,7 @@ export type Picked = { name: string; x: number; y: number; z: number; distance: 
 
 /** What the backend makes of the world: models and textures by key, and cells (manifests) by place. */
 export type WorldSource = ModelSource & {
-  cell: (column: number, row: number, size: number, detail: Detail) => Promise<string>;
+  cell: (column: number, row: number, size: number, detail: Detail) => Promise<unknown>;
   /** The height of the ground near RAGE `(x, y)`, metres. */
   groundAt: (x: number, y: number) => number;
 };
@@ -473,11 +479,58 @@ export function mountWorld(
   observer.observe(host);
   resize();
 
+  type Selected = { model: Model; instance: Instance; info: Picked };
+  let selected: Selected | null = null;
+  const inspection = new InspectionEdits<Selected>();
+  const proxy = new THREE.Object3D();
+  scene.add(proxy);
+  const transform = new TransformControls(camera, renderer.domElement);
+  transform.enabled = false;
+  scene.add(transform.getHelper());
+  let transformMode: TransformControlsMode | null = null;
+  let editingPointer = false;
+  function updateMarker() {
+    if (!selected) return;
+    const matrix = new THREE.Matrix4().fromArray(
+      inspection.get(selected.instance.id)?.matrix ?? Array.from(selected.instance.matrix),
+    );
+    marker.box
+      .setFromCenterAndSize(selected.model.centre, new THREE.Vector3().setScalar(selected.model.radius * 1.2))
+      .applyMatrix4(matrix);
+    marker.visible = !inspection.get(selected.instance.id)?.hidden;
+  }
+  function attachTransform() {
+    transform.detach();
+    if (!selected || !transformMode || inspection.get(selected.instance.id)?.hidden) return;
+    const matrix = inspection.get(selected.instance.id)?.matrix ?? Array.from(selected.instance.matrix);
+    new THREE.Matrix4().fromArray(matrix).decompose(proxy.position, proxy.quaternion, proxy.scale);
+    proxy.updateMatrixWorld(true);
+    transform.setMode(transformMode);
+    transform.attach(proxy);
+  }
+  transform.addEventListener('objectChange', () => {
+    if (!selected) return;
+    proxy.updateMatrix();
+    if (!inspection.set(selected.instance.id, selected.instance.matrix, proxy.matrix.elements, selected)) return;
+    updateMarker();
+    onPick({ ...selected.info, x: proxy.position.x, y: -proxy.position.z, z: proxy.position.y });
+    update();
+  });
+  transform.addEventListener('mouseDown', () => {
+    editingPointer = true;
+    pressed.clear();
+  });
+  // Keep this flag until our pointerup handler has run: mouseUp precedes that handler.
   // Flying: WASD / ZQSD / arrows to move, Space and C to rise and sink, Shift for speed; drag to look.
   let speed = 25;
   const pressed = new Set<string>();
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.target instanceof HTMLInputElement) return;
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest('input, textarea, select, [contenteditable="true"]')
+    )
+      return;
+    if (transform.dragging) return;
     pressed.add(event.code);
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
   };
@@ -488,19 +541,28 @@ export function mountWorld(
   /** Where a press began: a release there is a click. */
   let pressedAt: { x: number; y: number } | null = null;
   const onDown = (event: PointerEvent) => {
+    if (transform.enabled && (transform.dragging || transform.axis !== null)) {
+      editingPointer = true;
+      return;
+    }
     dragging = { x: event.clientX, y: event.clientY };
     pressedAt = dragging;
     renderer.domElement.setPointerCapture(event.pointerId);
     renderer.domElement.focus();
   };
   const onMove = (event: PointerEvent) => {
-    if (!dragging) return;
+    if (editingPointer || transform.dragging || !dragging) return;
     camera.rotation.y -= (event.clientX - dragging.x) * 0.0035;
     camera.rotation.x = Math.min(Math.max(camera.rotation.x - (event.clientY - dragging.y) * 0.0035, -1.5), 1.5);
     dragging = { x: event.clientX, y: event.clientY };
   };
   const onUp = (event: PointerEvent) => {
     dragging = null;
+    if (editingPointer) {
+      editingPointer = false;
+      pressedAt = null;
+      return;
+    }
     if (pressedAt && Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) < 4) pick(event);
     pressedAt = null;
   };
@@ -526,10 +588,15 @@ export function mountWorld(
         .setFromCenterAndSize(centre, new THREE.Vector3(1, 1, 1).multiplyScalar(radius * 1.2))
         .applyMatrix4(matrix);
       marker.visible = true;
-      onPick({ ...info(), distance: hit.distance });
+      const picked = { ...info(), distance: hit.distance };
+      selected = { model: hit.model, instance: hit.instance, info: picked };
+      attachTransform();
+      onPick(picked);
       return;
     }
     marker.visible = false;
+    selected = null;
+    transform.detach();
     onPick(null);
   }
   const onWheel = (event: WheelEvent) => {
@@ -671,6 +738,7 @@ export function mountWorld(
       whole.set(key, all);
     }
     const draw = (model: Model, instance: Instance, info: () => Omit<Picked, 'distance'>) => {
+      if (inspection.get(instance.id)) return;
       model.next.push(instance);
       infos.set(instance.id, info);
     };
@@ -706,6 +774,18 @@ export function mountWorld(
         draw(model, instance, () => ({ name: model.name, x, y: -z, z: y, detail }));
       }
     }
+    for (const [id, change] of inspection.entries()) {
+      const { model, info } = change.context;
+      model.seen = performance.now();
+      if (change.hidden || !inSight(model, change.matrix, 0)) continue;
+      model.next.push({ id, matrix: change.matrix });
+      infos.set(id, () => ({
+        ...info,
+        x: change.matrix[12] ?? 0,
+        y: -(change.matrix[14] ?? 0),
+        z: change.matrix[13] ?? 0,
+      }));
+    }
     models.flush(performance.now());
     placements = infos.size;
   }
@@ -722,7 +802,10 @@ export function mountWorld(
   async function askCell() {
     for (const [key, cell] of cells) {
       const kind = CELLS.find((item) => item.detail === cell.detail);
-      if (cell.parts && kind && awayFromCell(cell) > kind.drop * Math.max(scale, 1)) cells.delete(key);
+      const pinned = cell.parts?.some(
+        ({ instance }) => inspection.get(instance.id) || selected?.instance.id === instance.id,
+      );
+      if (cell.parts && kind && !pinned && awayFromCell(cell) > kind.drop * Math.max(scale, 1)) cells.delete(key);
     }
     if (fetching || !tree || gone()) return;
     const now = performance.now();
@@ -752,8 +835,7 @@ export function mountWorld(
     cells.set(key, state);
     fetching = { high: 'close up', low: 'the district', far: 'the skyline' }[detail];
     try {
-      const response = await fetch(convertFileSrc(await source.cell(column, row, size, detail)));
-      const json: unknown = await response.json();
+      const json: unknown = await source.cell(column, row, size, detail);
       const list: unknown = typeof json === 'object' && json !== null ? Reflect.get(json, 'models') : null;
       if (gone()) return;
       state.parts = (Array.isArray(list) ? list : []).filter(isCellPart).map((part) => ({
@@ -865,6 +947,7 @@ export function mountWorld(
         waiting: counts.waiting,
         calls: counts.calls,
         fetching,
+        inspectionChanges: inspection.size,
         error: error ?? models.error,
       });
     }
@@ -932,6 +1015,42 @@ export function mountWorld(
     setTree,
     unpick() {
       marker.visible = false;
+      selected = null;
+      transform.detach();
+    },
+    setTransformMode(mode) {
+      transformMode = mode;
+      transform.enabled = mode !== null;
+      attachTransform();
+    },
+    resetSelected() {
+      if (!selected) return;
+      const change = inspection.get(selected.instance.id);
+      const original = inspection.reset(selected.instance.id);
+      if (original) selected.instance = { id: selected.instance.id, matrix: original };
+      if (change) selected.info = change.context.info;
+      attachTransform();
+      updateMarker();
+      update();
+      onPick(selected.info);
+    },
+    resetInspection() {
+      inspection.clear();
+      selected = null;
+      transform.detach();
+      marker.visible = false;
+      update();
+      onPick(null);
+    },
+    hideSelected() {
+      if (!selected) return;
+      const id = selected.instance.id;
+      const matrix = inspection.get(id)?.matrix ?? selected.instance.matrix;
+      inspection.set(id, selected.instance.matrix, matrix, selected);
+      inspection.hide(id);
+      transform.detach();
+      marker.visible = false;
+      update();
     },
     view: () => ({
       x: camera.position.x,
@@ -958,6 +1077,8 @@ export function mountWorld(
       observer.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      transform.dispose();
+      inspection.clear();
       models.dispose();
       sea.dispose();
       for (const piece of ground?.shown.values() ?? []) dropShape(piece);

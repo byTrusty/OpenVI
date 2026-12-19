@@ -63,33 +63,34 @@ export function mapArea(root: string, x: number, y: number, radius: number): Pro
 /** How detailed a cell is: up close, from a few hundred metres, from kilometres. */
 export type Detail = 'high' | 'low' | 'far';
 
-const trees = new Map<string, Promise<ArrayBuffer>>();
-
 /** The world's tree of stand-ins (see `readTree`); the first time links the whole map: several minutes. */
-export function worldTree(root: string): Promise<ArrayBuffer> {
-  return cached(trees, root, () => invoke<ArrayBuffer>('world_tree', { root }));
+export function worldTree(root: string, view: string): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>('world_tree', { root, view });
 }
 
 /** Models of the world baked for the GPU, by key; `far` ones with smaller textures (read by `worldModels.ts`). */
-export function worldModels(root: string, keys: number[], far: boolean[]): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>('world_models', { root, keys, far });
+export function worldModels(root: string, view: string, keys: number[], far: boolean[]): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>('world_models', { root, view, keys, far });
 }
 
 /** Baked textures, by key: each its size, then its bytes. */
-export function worldTextures(root: string, keys: string[]): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>('world_textures', { root, keys });
+export function worldTextures(root: string, view: string, keys: string[]): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>('world_textures', { root, view, keys });
 }
 
-/** Cell `(column, row)` of the world (`size` metres) for the free-flying view: the manifest of its models. */
+/** Fresh placements for a world cell, returned directly without a disk manifest. */
 export async function mapCell(
   root: string,
   column: number,
   row: number,
   size: number,
   detail: Detail,
-): Promise<string> {
-  const cell = await invoke<{ manifest: string }>('map_cell_preview', { root, column, row, size, detail });
-  return cell.manifest;
+): Promise<unknown> {
+  return invoke<unknown>('world_cell', { root, column, row, size, detail });
+}
+
+export function releaseWorld(view: string): Promise<void> {
+  return invoke('release_world', { view });
 }
 
 const roadBuffers = new Map<string, Promise<ArrayBuffer>>();

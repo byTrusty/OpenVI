@@ -216,6 +216,13 @@ class Page {
     return id;
   }
 
+  update(id: number, instance: Instance) {
+    const owner = this.owners.get(id);
+    if (!owner || owner.instance.matrix === instance.matrix) return;
+    this.mesh.setMatrixAt(id, SPARE.fromArray(instance.matrix));
+    owner.instance = instance;
+  }
+
   take(id: number) {
     this.mesh.deleteInstance(id);
     this.owners.delete(id);
@@ -487,7 +494,14 @@ export class WorldModels {
         drawn.delete(id);
       }
       for (const instance of next) {
-        if (drawn.has(instance.id)) continue;
+        const existing = drawn.get(instance.id);
+        if (existing) {
+          model.parts.forEach(({ page }, index) => {
+            const id = existing[index];
+            if (id !== undefined) page.update(id, instance);
+          });
+          continue;
+        }
         drawn.set(
           instance.id,
           model.parts.map(({ page, geometry }) => page.place(model, geometry, instance)),

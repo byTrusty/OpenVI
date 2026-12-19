@@ -1,8 +1,9 @@
 import { Eye, FolderDown, Focus, Palette } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 
 import { type Outcome, runExport } from '../lib/actions';
 import { saveModel } from '../lib/export';
+import { GameRootContext } from '../lib/gameRoot';
 import { isAssembly, type ModelStats, type RenderMode, type Side } from '../lib/scene';
 import { AnimationBar } from './AnimationBar';
 import { CaptureButtons } from './CaptureButtons';
@@ -64,6 +65,7 @@ export function ModelView({
   /** A GLB whose animations play on this model (a clip exported on its own): switching clips keeps the model. */
   animation?: string | null;
 }) {
+  const root = useContext(GameRootContext);
   const stage = useRef<HTMLDivElement>(null);
   // Kept from one model to the next.
   const [mode, setMode] = useState<RenderMode>('lit');
@@ -119,8 +121,9 @@ export function ModelView({
           {!assembly && !ownExport && (
             <button
               type="button"
-              title="Copy the GLB and its textures to a folder"
-              onClick={() => runExport(() => saveModel(path), setSaved)}
+              title="Export the model, linked images and every native material texture as DDS"
+              disabled={!root}
+              onClick={() => root && runExport(() => saveModel(root, path), setSaved)}
               className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
             >
               <FolderDown className="size-3.5" />

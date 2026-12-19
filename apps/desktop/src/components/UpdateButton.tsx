@@ -16,18 +16,20 @@ const FIRST_CHECK = 5_000;
 const EVERY = 6 * 60 * 60 * 1000;
 
 const version = import.meta.env.VITE_APP_VERSION;
+// Enable only after the fork has its own release endpoint and signing configuration.
+const updatesEnabled = !import.meta.env.DEV && import.meta.env.VITE_UPDATES_ENABLED === 'true';
 
 /**
  * The version in the status bar, and the app's updates: a newer release on GitHub shows as an "Update" button that
  * downloads it, checks its signature, installs it and restarts. Clicking the version checks at once. Development
- * builds (`pnpm dev`) never check.
+ * forks leave updates disabled until their own release configuration is ready.
  */
 export function UpdateButton() {
   const [status, setStatus] = useState<State>({ state: 'idle' });
   const busy = useRef(false);
 
   async function lookForUpdate(quiet: boolean) {
-    if (busy.current) return;
+    if (busy.current || !updatesEnabled) return;
     busy.current = true;
     if (!quiet) setStatus({ state: 'checking' });
     try {
@@ -42,7 +44,7 @@ export function UpdateButton() {
   }
 
   useEffect(() => {
-    if (import.meta.env.DEV) return;
+    if (!updatesEnabled) return;
     const first = window.setTimeout(() => void lookForUpdate(true), FIRST_CHECK);
     const every = window.setInterval(() => void lookForUpdate(true), EVERY);
     return () => {
@@ -92,7 +94,7 @@ export function UpdateButton() {
     );
   }
 
-  let label = `OpenVI ${version}`;
+  let label = `OpenVI ${version}${updatesEnabled ? '' : ' · development'}`;
   let title = 'Check for updates';
   if (status.state === 'checking') label = `OpenVI ${version} · checking…`;
   if (status.state === 'latest') label = `OpenVI ${version} · up to date`;
@@ -104,8 +106,8 @@ export function UpdateButton() {
     <button
       type="button"
       onClick={() => void lookForUpdate(false)}
-      disabled={import.meta.env.DEV}
-      title={import.meta.env.DEV ? 'Development build: no updates' : title}
+      disabled={!updatesEnabled}
+      title={updatesEnabled ? title : 'Development fork: automatic updates disabled'}
       className={`font-mono hover:text-foreground disabled:hover:text-muted-foreground ${
         status.state === 'failed' ? 'text-warning' : ''
       }`}
