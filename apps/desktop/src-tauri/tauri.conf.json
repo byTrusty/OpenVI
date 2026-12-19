@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "OpenVI",
-  "version": "0.31.0",
+  "version": "0.31.1",
   "identifier": "io.github.theobiet.openvi",
   "build": {
     "frontendDist": "../dist",
@@ -35,7 +35,7 @@
     "category": "DeveloperTool",
     "shortDescription": "Open-source data-mining toolkit for RAGE-engine game files",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": false
   },
   "plugins": {
     "updater": {

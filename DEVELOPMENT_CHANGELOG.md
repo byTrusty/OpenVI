@@ -54,3 +54,12 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 
 - Consolidated credits, build instructions and clean-room rules into README.md.
 - Removed planning, handoff, agent and audit Markdown files. Kept both changelogs, third-party notices and LICENSE.
+
+## 0.31.1 Windows package
+
+- Updated the desktop status-bar version and matching package, Tauri and Rust metadata to 0.31.1.
+- Prepared a standalone Windows x64 development executable and ZIP, with license, credits and matching source.
+- The frontend is embedded; no Node installation or development server is needed to run the packaged application.
+  Microsoft Edge WebView2 Runtime is required. Automatic updates remain disabled.
+- Disabled updater bundle signing for this fork’s Windows packages; no upstream signing key is used.
+- Replaced the upstream signing-dependent release workflow with a manual Windows build that prepares a draft GitHub release.
