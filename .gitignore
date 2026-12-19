@@ -216,3 +216,7 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Private updater signing material belongs outside the checkout.
+*.key
+*.key.dpapi

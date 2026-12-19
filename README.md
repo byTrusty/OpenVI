@@ -17,7 +17,7 @@
 > [!NOTE]
 > This fork is under active development. The current work focuses on reliable texture exports, vehicle previews
 > and temporary map inspection. Native texture importing, dictionary rebuilding and in-game mod streaming are
-> still unfinished. Automatic updates are disabled for this fork.
+> still unfinished. Installed copies support signed updates from this fork; portable builds use manual downloads.
 
 ## What it is
 
@@ -148,7 +148,8 @@ pnpm install --frozen-lockfile
 pnpm --filter @openvi/desktop exec tauri build --debug --no-bundle
 ```
 
-The standalone Windows executable is `target/debug/openvi.exe`.
+The standalone Windows executable is `target/debug/openvi.exe`. Portable builds leave automatic updates off.
+The Windows release workflow enables updates for installers and requires the fork’s own signing-key secret.
 For development with hot reload, use `pnpm dev`.
 
 | Command                                                 | What it does                |

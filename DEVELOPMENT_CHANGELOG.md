@@ -63,3 +63,12 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
   Microsoft Edge WebView2 Runtime is required. Automatic updates remain disabled.
 - Disabled updater bundle signing for this fork’s Windows packages; no upstream signing key is used.
 - Replaced the upstream signing-dependent release workflow with a manual Windows build that prepares a draft GitHub release.
+
+## Fork automatic updates
+
+- Added a new fork-specific signing key and changed the update feed to byTrusty/OpenVI. The original author’s key is not used.
+- The private key is stored outside the repository under restricted permissions and protected with Windows DPAPI.
+- Installer builds enable the existing signed-update check and install/restart controls. Portable builds keep manual updates.
+- The Windows release workflow signs installers and produces latest.json using the TAURI_SIGNING_PRIVATE_KEY repository secret.
+- Publishing the initial release and configuring that secret still require authenticated GitHub access.
+- Built separate portable/manual and installer/update-enabled packages. Verified the installer signature against the new public key using the existing standard verification library.

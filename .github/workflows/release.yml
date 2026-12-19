@@ -28,10 +28,21 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Check updater signing configuration
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw 'Configure the fork-specific TAURI_SIGNING_PRIVATE_KEY repository secret before building an updater release.'
+          }
       - name: Build installer and attach it to a draft release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+          VITE_UPDATES_ENABLED: 'true'
         with:
           projectPath: apps/desktop
           tagName: v__VERSION__
@@ -40,11 +51,12 @@ jobs:
             Windows x64 development build of Trusty's OpenVI fork, based on OpenVI by Théo BIET and contributors.
 
             Download the x64 setup executable below. The frontend is embedded; no Node installation or development server is needed.
-            The installer is unsigned. Microsoft Edge WebView2 Runtime is required. Automatic updates are disabled.
+            The installer is not Windows code-signed. Microsoft Edge WebView2 Runtime is required. Installed copies check this fork for signed updates.
 
             See DEVELOPMENT_CHANGELOG.md for fixes, validation and known limitations. Native importing, dictionary rebuilding
             and in-game mod streaming are unfinished. Original game files remain unchanged.
           releaseDraft: true
           prerelease: false
-          includeUpdaterJson: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
           args: --debug --bundles nsis
