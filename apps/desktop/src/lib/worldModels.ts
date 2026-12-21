@@ -14,8 +14,8 @@ const mipsOf = (side: number) => Math.log2(side) - 3;
 const LAYERS = 128;
 
 /** Models asked of the backend at once, and how many requests run. */
-const BATCH = 8;
-const AT_ONCE = 2;
+const BATCH = 1;
+const AT_ONCE = 4;
 const TEXTURES = 64;
 
 /** Vertices kept; past it, the models unseen the longest go. */
@@ -313,12 +313,14 @@ export class WorldModels {
   readonly group = new THREE.Group();
   private readonly models = new Map<number, Model>();
   /** Models needed, and how soon. */
-  private readonly wanted = new Map<number, { priority: number; far: boolean }>();
+  private readonly wanted = new Map<number, { priority: number; far: boolean; fallback: boolean }>();
   private readonly arrays: Layers[] = [];
   private readonly pages: Page[] = [];
   /** Where each texture is; a promise while it is on its way. */
   private readonly textures = new Map<string, { layers: Layers; layer: number } | Promise<void> | null>();
   private running = 0;
+  private active = true;
+  private nextFallback = true;
   private vertices = 0;
   private disposed = false;
   error: string | null = null;
@@ -337,10 +339,19 @@ export class WorldModels {
   }
 
   /** A model is needed; lower `priority` first. Asked anew each round. */
-  want(key: number, priority: number, far: boolean) {
+  want(key: number, priority: number, far: boolean, fallback = false) {
     if (this.models.has(key)) return;
     const known = this.wanted.get(key);
-    if (!known || priority < known.priority) this.wanted.set(key, { priority, far });
+    this.wanted.set(key, {
+      priority: Math.min(priority, known?.priority ?? Infinity),
+      far: far && (known?.far ?? true),
+      fallback: fallback || (known?.fallback ?? false),
+    });
+  }
+
+  setActive(active: boolean) {
+    this.active = active;
+    if (active) this.pump();
   }
 
   get counts(): { ready: number; waiting: number; calls: number } {
@@ -360,8 +371,12 @@ export class WorldModels {
 
   /** Asks the backend for the models needed soonest. */
   pump() {
-    while (this.running < AT_ONCE && this.wanted.size > 0 && !this.disposed) {
-      const soonest = [...this.wanted].sort((a, b) => a[1].priority - b[1].priority).slice(0, BATCH);
+    while (this.active && this.running < AT_ONCE && this.wanted.size > 0 && !this.disposed) {
+      const ordered = [...this.wanted].sort((a, b) => a[1].priority - b[1].priority);
+      // Reserve progress for the visible LOD fallback as well as nearby detail/props.
+      const lane = ordered.filter(([, request]) => request.fallback === this.nextFallback);
+      const soonest = (lane.length ? lane : ordered).slice(0, BATCH);
+      this.nextFallback = !this.nextFallback;
       for (const [key] of soonest) {
         this.wanted.delete(key);
         this.models.set(key, {
@@ -380,6 +395,7 @@ export class WorldModels {
       this.running++;
       void this.load(soonest).finally(() => {
         this.running--;
+        this.pump();
       });
     }
   }

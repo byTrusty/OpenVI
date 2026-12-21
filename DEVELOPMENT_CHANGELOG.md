@@ -5,6 +5,34 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.13 — Reduce map conversion work and unblock visible fallbacks (development)
+
+- The 0.32.12 live marina test still showed long waits and missing ground/buildings. This update addresses
+  full material PNG conversion and queue delays; complete scene loading still requires a live comparison.
+- Supported static map models use geometry-only exports and bind their colour textures from the existing
+  texture store. Native compressed blocks are reused where compatible; other colour images use the existing
+  map compression path. Original transparency, vertex colours, fallback colours and texture identities are retained.
+  Unsupported presets/materials use the full existing exporter. Explorer previews and exports keep their current path.
+- Missing colour textures retain the normal exporter's model-average fallback, including repeated colour references
+  and invisible decal fallbacks. No native resource layout or original game/mod file is changed.
+- Delivers one model per response with four requests in flight. Visible LOD fallbacks and nearby detail take turns,
+  ordered by distance within each group, so a large prop queue cannot starve coarse surfaces. Each completion starts
+  the next request immediately; hidden/disposed scenes do not start new work. Repeated placements still share one model.
+- Keeps rendering uncapped. No permanent extracted model/texture cache is introduced: intermediate files remain
+  disposable, uploads retain their bounded memory queue and the map scene remains available during the session.
+- Read-only real-asset probe: the warehouse export plus map bake took 0.93 seconds initially and 0.87 seconds warm,
+  versus 3.11 seconds through full PNG export. Initial texture-store setup was measured separately. Ground-LOD and
+  cloth probes also passed exact packed-geometry and texture-payload comparisons. These are individual assets,
+  not complete scene timings; the generic probe removes its intermediate exports and commits no game data.
+- Reference audit: [CodeWalker cache](https://github.com/dexyfex/CodeWalker/blob/master/CodeWalker.Core/Utils/Cache.cs)
+  uses memory accounting and recency eviction; its [game-file cache](https://github.com/dexyfex/CodeWalker/blob/master/CodeWalker.Core/GameFiles/GameFileCache.cs)
+  queues asset loads and selects active DLC map data. Reviewed as design references, without copying native GTA V
+  layouts or assuming they describe GTA VI story states. DLC/story selection remains future work.
+- Validation: 169 Rust tests and 62 frontend tests passed, together with strict clippy, frontend lint, types and
+  formatting. Built and independently verified the signed private installer, installed 0.32.13 and reopened OpenVI.
+  The installed executable and texture converter match the build. Full marina loading remains to be compared live.
+  No public release or tag.
+
 ## 0.32.12 — Prioritize nearby map detail and reduce baking overhead (development)
 
 - Prioritizes requested models by camera distance, removing the blanket distant-SLOD preference. Out-of-range

@@ -64,7 +64,7 @@ export type Hooks = {
   /** Whether a node's model can be drawn (or never will: then it is nothing, and waits for nobody). */
   ready: (node: number) => boolean;
   /** A model is needed; lower `priority` first. */
-  want: (node: number, priority: number) => void;
+  want: (node: number, priority: number, fallback: boolean) => void;
   /** Whether everything drawn up close around a node is there. */
   closeUpReady: (node: number) => boolean;
   show: (node: number, distance: number) => void;
@@ -92,7 +92,7 @@ export function select(
     );
   const stack: number[] = [];
   const inRange = (node: number) => distance(node) <= (far[node] ?? 0) * scale;
-  const want = (node: number, away: number) => hooks.want(node, away);
+  const want = (node: number, away: number, fallback = false) => hooks.want(node, away, fallback);
   const visit = (node: number) => {
     const away = distance(node);
     const gives = near[node] ?? 0;
@@ -119,7 +119,7 @@ export function select(
       }
     }
     if (hooks.ready(node)) hooks.show(node, away);
-    else want(node, away);
+    else want(node, away, (tree.level[node] ?? 0) > 0);
   };
   for (const root of tree.roots) {
     if (distance(root) > (far[root] ?? 0) * scale) continue;

@@ -237,10 +237,13 @@ fn model_glbs_to(
         }
         let total = left.len() as u64;
         let report = Arc::clone(&progress);
+        let mut export_options = options(&out, force)?;
+        // World baking resolves only its colour maps directly; explorer/area exports stay complete.
+        export_options.png = temporary.is_none();
         let items = export_many(
             &archive,
             &left.iter().map(|(_, entry)| entry).collect::<Vec<_>>(),
-            &options(&out, force)?,
+            &export_options,
             Arc::new(move |_, done, _| report(done, total)),
         )?;
         let by_id: HashMap<&str, &sixng_core::export::ExportedItem> =
@@ -564,7 +567,27 @@ fn world_models_batch(
         .map(|(at, key)| {
             let far = far.get(at).copied().unwrap_or(false);
             match glbs.get(key) {
-                Some(glb) => Ok(crate::bake::model(game_root, texture_scope, glb, far)?.unwrap_or_default()),
+                Some(glb) => {
+                    if let Some(mesh) = crate::bake::direct_model(game_root, texture_scope, glb, far)? {
+                        return Ok(mesh);
+                    }
+                    // Preset-driven/unsupported materials retain the existing complete converter.
+                    let legacy = crate::scratch::Scratch::new(work_dir)?;
+                    let entry = shelf.entry(*key).context("missing map resource")?;
+                    let item = sixng_core::export::export_entry(
+                        &workspace.resolve(MAP_ARCHIVE)?,
+                        &entry,
+                        &options(legacy.path(), false)?,
+                    )?;
+                    let mesh = item.files.iter().find(|file| file.ends_with("model.glb"));
+                    match mesh {
+                        Some(file) => Ok(
+                            crate::bake::model(game_root, texture_scope, &legacy.path().join(file), far)?
+                                .unwrap_or_default(),
+                        ),
+                        None => Ok(Vec::new()),
+                    }
+                }
                 None => Ok(Vec::new()),
             }
         })

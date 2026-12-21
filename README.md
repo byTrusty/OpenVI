@@ -12,18 +12,19 @@
 </div>
 
 > [!NOTE]
-> The latest published installer is **0.31.2**. The `main` source is **0.32.12 development**;
+> The latest published installer is **0.31.2**. The `main` source is **0.32.13 development**;
 > no new release is being published yet. See the [development changelog](DEVELOPMENT_CHANGELOG.md)
 > for source changes. **You must supply your own game installation. Game files and example mods are not
 > included.** Texture replacement and a static GLB/glTF model replacement have been tested in-game;
 > the latest wall-streaming correction still needs a live retest. Add-on registration and distant LOD editing
 > remain unfinished.
 
-## In the development source: 0.32.12
+## In the development source: 0.32.13
 
-- **Faster map streaming:** request nearby detail first, skip out-of-range LOD children and deliver smaller
-  model batches. Development builds also optimize OpenVI's baking code. The map's **Draw distance** multiplier
-  controls how much of the world loads; it does not increase texture resolution.
+- **Less map conversion work:** supported static map models bind colour textures directly from the existing
+  texture store, avoiding the full material PNG export. Unsupported materials use the existing converter.
+  Individual model delivery and shared loading time for visible LOD fallbacks and nearby detail reduce queue delays.
+  The map's **Draw distance** multiplier controls how much of the world loads; it does not increase texture resolution.
 - **Native normal-map preview correction:** compensate for the game's DirectX normal-map convention when viewing
   SixNG-generated models. This corrects shading direction, without changing original texture bytes or game mods.
 - **Verified metadata names:** recover embedded map names that agree with their own identifiers, with bounded

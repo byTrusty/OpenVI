@@ -118,6 +118,209 @@ pub fn model(game_root: &Path, work_dir: &Path, glb: &Path, far: bool) -> Result
     Ok((!parts.is_empty()).then(|| pack(&parts)))
 }
 
+/// Map-only conversion from the decoder's geometry-only GLB. Unsupported material semantics
+/// return None so the caller can use its normal exporter. This never changes a native asset.
+pub fn direct_model(game_root: &Path, work_dir: &Path, glb: &Path, far: bool) -> Result<Option<Vec<u8>>> {
+    let bytes = std::fs::read(glb)?;
+    let mut means = HashMap::new();
+    let Some(prepared) = prepare_direct_with_mean(&bytes, |key| {
+        *means.entry(key).or_insert_with(|| native_colour_mean(game_root, key))
+    })?
+    else {
+        return Ok(None);
+    };
+    let mut failure = None;
+    let parts = parts(&prepared, |uri, alpha| {
+        let Some(hash) = uri
+            .strip_prefix("openvi-ttpf:")
+            .and_then(|hash| u64::from_str_radix(hash, 16).ok())
+        else {
+            failure = Some(anyhow::anyhow!("unexpected map texture reference"));
+            return 0;
+        };
+        match bake_native_texture(game_root, work_dir, hash, alpha, if far { 256 } else { 512 }) {
+            Ok(key) => key,
+            Err(error) => {
+                failure = Some(error);
+                0
+            }
+        }
+    })?;
+    if let Some(error) = failure {
+        if error.to_string().starts_with("Map texture upload queue") {
+            return Err(error);
+        }
+        return Ok(None);
+    }
+    Ok(Some(if parts.is_empty() { Vec::new() } else { pack(&parts) }))
+}
+
+// Only static materials whose colour binding is described by the existing decoder.
+// Vehicle/ped presets, generated colour images and unsupported colour fallbacks stay on the
+// full exporter. Embedded one-row palettes are already applied to the geometry's colour stream.
+#[cfg(test)]
+fn prepare_direct(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    prepare_direct_with_mean(bytes, |_| None)
+}
+
+fn average_colour(doc: &Value, mean: &mut impl FnMut(u64) -> Option<[f64; 4]>) -> Option<[f64; 4]> {
+    let mut decoded = Vec::new();
+    for entry in doc["materials"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|material| material["extras"]["textures"].as_array().into_iter().flatten())
+    {
+        if entry["status"] != "found (PNG output off)"
+            || !matches!(entry["role_guess"].as_str(), Some("base_color" | "colour (sRGB)"))
+        {
+            continue;
+        }
+        if let Some(values) = entry["hash64"]
+            .as_str()
+            .and_then(|hash| u64::from_str_radix(hash, 16).ok())
+            .and_then(&mut *mean)
+        {
+            decoded.push(values);
+        }
+    }
+    if decoded.is_empty() {
+        return None;
+    }
+    // Match the normal exporter's order of averaging, including repeated references.
+    let mut average = [0.0_f64; 4];
+    for values in &decoded {
+        for channel in 0..4 {
+            average[channel] += values[channel] / decoded.len() as f64;
+        }
+    }
+    Some(average.map(f64::round))
+}
+
+fn prepare_direct_with_mean(bytes: &[u8], mut mean: impl FnMut(u64) -> Option<[f64; 4]>) -> Result<Option<Vec<u8>>> {
+    let glb = Glb::read(bytes)?;
+    let mut doc = glb.json;
+    if doc["asset"]["generator"] != "sixng-extractor" {
+        return Ok(None);
+    }
+    let Some(mut materials) = doc["materials"].as_array().cloned() else {
+        return Ok(None);
+    };
+    let mut images = Vec::new();
+    let mut textures = Vec::new();
+    let mut average = None;
+    for material in &mut materials {
+        let extras = &material["extras"];
+        let class = &extras["classification"];
+        let family = class["family"].as_str().unwrap_or_default().to_ascii_lowercase();
+        let shader = extras["shader_name"].as_str().unwrap_or_default().to_ascii_lowercase();
+        if !matches!(
+            class["class"].as_str(),
+            Some("opaque" | "cutout" | "terrain_multilayer" | "glass" | "window" | "decal" | "emissive")
+        ) || ["vehicle", "ped", "weapon"]
+            .iter()
+            .any(|word| family.contains(word) || shader.contains(word))
+            || !extras["stitches"].is_null()
+            || !extras["weapon_preset"].is_null()
+            || !extras["ped_tint"].is_null()
+            || !class["stand_in"].is_null()
+            || material["pbrMetallicRoughness"]["baseColorTexture"].is_object()
+        {
+            return Ok(None);
+        }
+        let Some(entries) = extras["textures"].as_array() else {
+            return Ok(None);
+        };
+        if entries.iter().any(|entry| {
+            entry["status"]
+                .as_str()
+                .is_some_and(|status| status.contains("embedded"))
+                && entry["height"].as_u64().unwrap_or(0) > 1
+        }) {
+            return Ok(None);
+        }
+        let found = |entry: &&Value| entry["status"] == "found (PNG output off)";
+        let selected = entries
+            .iter()
+            .filter(found)
+            .find(|entry| entry["role_guess"] == "base_color")
+            .or_else(|| {
+                entries.iter().filter(found).find(|entry| {
+                    entry["role_guess"] == "colour (sRGB)"
+                        && entry["width"].as_u64().unwrap_or(0) >= 32
+                        && entry["height"].as_u64().unwrap_or(0) >= 32
+                })
+            });
+        let Some(selected) = selected else {
+            let fallback = &extras["texture_fallback"];
+            if !fallback.is_null() {
+                let Some(source) = fallback["source"].as_str() else {
+                    return Ok(None);
+                };
+                if source.contains("no decoded colour texture") || source.starts_with("average of ") {
+                    let mut colour = average
+                        .get_or_insert_with(|| average_colour(&doc, &mut mean))
+                        .unwrap_or([128.0, 128.0, 128.0, 255.0]);
+                    if source.contains("alpha 0") {
+                        colour[3] = 0.0;
+                    }
+                    if material["pbrMetallicRoughness"].is_null() {
+                        material["pbrMetallicRoughness"] = serde_json::json!({});
+                    }
+                    material["pbrMetallicRoughness"]["baseColorFactor"] =
+                        serde_json::json!(colour.map(|value| (value / 255.0) as f32));
+                }
+            }
+            continue;
+        };
+        let Some(hash) = selected["hash64"]
+            .as_str()
+            .filter(|hash| hash.len() == 16)
+            .and_then(|hash| u64::from_str_radix(hash, 16).ok())
+        else {
+            return Ok(None);
+        };
+        let fallback = !extras["texture_fallback"].is_null();
+        let stand_in_factor =
+            sixng_core::material::gltf_fields(class, false)["pbrMetallicRoughness"]["baseColorFactor"].clone();
+        let default_factor =
+            !stand_in_factor.is_null() && material["pbrMetallicRoughness"]["baseColorFactor"] == stand_in_factor;
+        let index = textures.len();
+        images.push(serde_json::json!({"uri": format!("openvi-ttpf:{hash:016x}")}));
+        textures.push(serde_json::json!({"source": index}));
+        let mut look = material["pbrMetallicRoughness"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        if fallback || default_factor {
+            look.remove("baseColorFactor");
+        }
+        look.insert("baseColorTexture".into(), serde_json::json!({"index": index}));
+        material["pbrMetallicRoughness"] = Value::Object(look);
+    }
+    doc["materials"] = materials.into();
+    doc["images"] = images.into();
+    doc["textures"] = textures.into();
+    let mut json = serde_json::to_vec(&doc)?;
+    while json.len() % 4 != 0 {
+        json.push(b' ');
+    }
+    let mut out = b"glTF".to_vec();
+    for value in [
+        2,
+        (28 + json.len() + glb.binary.len()) as u32,
+        json.len() as u32,
+        0x4e4f534a,
+    ] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(&json);
+    out.extend_from_slice(&(glb.binary.len() as u32).to_le_bytes());
+    out.extend_from_slice(&0x004e4942_u32.to_le_bytes());
+    out.extend_from_slice(glb.binary);
+    Ok(Some(out))
+}
+
 /// `uri` resolved beside the GLB.
 fn beside(glb: &Path, uri: &str) -> PathBuf {
     let mut path = glb.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -484,21 +687,23 @@ fn bake_texture(game_root: &Path, work_dir: &Path, png: &Path, alpha: bool, most
         None => hash(&std::fs::read(png)?),
     };
     let key = hash(format!("{identity:016x}|{alpha}|{most}").as_bytes()) | 1;
+    queued_texture(work_dir, key, || {
+        match stored.and_then(|stored| from_store(game_root, stored, most)) {
+            Some(bytes) => Ok(bytes),
+            None => compressed(png, alpha, most),
+        }
+    })
+}
+
+fn queued_texture(work_dir: &Path, key: u64, make: impl FnOnce() -> Result<Vec<u8>>) -> Result<u64> {
     {
         let held = textures().lock().unwrap_or_else(|poison| poison.into_inner());
-        ensure!(held.contains_key(work_dir), "Map texture upload queue is closed");
-        if held
-            .get(work_dir)
-            .is_some_and(|queue| queue.pending.contains_key(&key) || queue.delivered.contains(&key))
-        {
+        let queue = held.get(work_dir).context("Map texture upload queue is closed")?;
+        if queue.pending.contains_key(&key) || queue.delivered.contains(&key) {
             return Ok(key);
         }
     }
-    let direct = stored.and_then(|stored| from_store(game_root, stored, most));
-    let bytes = match direct {
-        Some(bytes) => bytes,
-        None => compressed(png, alpha, most)?,
-    };
+    let bytes = make()?;
     let mut held = textures().lock().unwrap_or_else(|poison| poison.into_inner());
     let queue = held.get_mut(work_dir).context("Map texture upload queue is closed")?;
     if !queue.pending.contains_key(&key) && !queue.delivered.contains(&key) {
@@ -510,6 +715,55 @@ fn bake_texture(game_root: &Path, work_dir: &Path, png: &Path, alpha: bool, most
         queue.pending.insert(key, bytes);
     }
     Ok(key)
+}
+
+fn native_colour_mean(game_root: &Path, stored: u64) -> Option<[f64; 4]> {
+    let (store, texture) = ttpf::global(game_root).get(stored)?;
+    let data = store.data(texture).ok()?;
+    let (rgba, _, _) = ttpf::decode_rgba(texture, &data, store.best_mip(texture)?).ok()?;
+    let mut sums = [0_f64; 4];
+    for pixel in rgba.as_chunks::<4>().0 {
+        for channel in 0..4 {
+            sums[channel] += f64::from(pixel[channel]);
+        }
+    }
+    let mean = sums.map(|sum| (sum / (rgba.len() / 4).max(1) as f64) as f32);
+    if mean[2] > 200.0 && (100.0..160.0).contains(&mean[0]) && (100.0..160.0).contains(&mean[1]) {
+        return None;
+    }
+    Some(mean.map(|value| f64::from(value.round())))
+}
+
+fn bake_native_texture(game_root: &Path, work_dir: &Path, stored: u64, alpha: bool, most: u32) -> Result<u64> {
+    let key = hash(format!("{stored:016x}|{alpha}|{most}").as_bytes()) | 1;
+    queued_texture(work_dir, key, || {
+        let (store, texture) = ttpf::global(game_root)
+            .get(stored)
+            .context("no native colour texture")?;
+        let mip = store.best_mip(texture).context("no readable colour mip")?;
+        let data = store.data(texture)?;
+        let (rgba, width, height) = ttpf::decode_rgba(texture, &data, mip)?;
+        let mut mean = [0_f64; 3];
+        for pixel in rgba.as_chunks::<4>().0 {
+            for channel in 0..3 {
+                mean[channel] += f64::from(pixel[channel]);
+            }
+        }
+        let count = (rgba.len() / 4).max(1) as f64;
+        mean.iter_mut().for_each(|value| *value /= count);
+        ensure!(
+            !(mean[2] > 200.0 && (100.0..160.0).contains(&mean[0]) && (100.0..160.0).contains(&mean[1])),
+            "colour candidate is a normal map"
+        );
+        match from_store(game_root, stored, most) {
+            Some(bytes) => Ok(bytes),
+            None => compressed_picture(
+                image::RgbaImage::from_raw(width, height, rgba).context("invalid native colour dimensions")?,
+                alpha,
+                most,
+            ),
+        }
+    })
 }
 
 fn header(block: Block, side: u32) -> Vec<u8> {
@@ -560,6 +814,10 @@ fn compressed(png: &Path, alpha: bool, most: u32) -> Result<Vec<u8>> {
     let picture = image::open(png)
         .with_context(|| format!("reading {}", png.display()))?
         .to_rgba8();
+    compressed_picture(picture, alpha, most)
+}
+
+fn compressed_picture(picture: image::RgbaImage, alpha: bool, most: u32) -> Result<Vec<u8>> {
     let largest = picture.width().max(picture.height());
     let side = *SIDES
         .iter()
@@ -592,6 +850,7 @@ mod tests {
             binary.extend_from_slice(&index.to_le_bytes());
         }
         let json = serde_json::json!({
+            "asset": {"version": "2.0", "generator": "sixng-extractor"},
             "scene": 0, "scenes": [{ "nodes": [0] }],
             "nodes": [{ "translation": [0, 10, 0], "children": [1] }, { "mesh": 0 }],
             "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "material": 0 }] }],
@@ -613,6 +872,100 @@ mod tests {
         glb.extend_from_slice(b"BIN\0");
         glb.extend_from_slice(&binary);
         glb
+    }
+
+    fn static_material(class: &str, mode: &str) -> Value {
+        serde_json::json!({
+            "alphaMode": mode, "doubleSided": true,
+            "extras": {"shader_name_hash": "12345678", "classification": {"class": class, "alpha_mode": mode},
+                "textures": [
+                    {"status": "found (PNG output off)", "role_guess": "normal", "hash64": "0000000000000001", "width": 1024, "height": 1024},
+                    {"status": "found (PNG output off)", "role_guess": "base_color", "hash64": "0000000000000002", "width": 512, "height": 512},
+                    {"status": "found (PNG output off)", "role_guess": "colour (sRGB)", "hash64": "0000000000000003", "width": 512, "height": 512}
+                ]}
+        })
+    }
+
+    #[test]
+    fn direct_colour_bindings_keep_geometry_and_legacy_material_factors() {
+        for (class, mode) in [("opaque", "OPAQUE"), ("cutout", "MASK"), ("glass", "BLEND")] {
+            let mut material = static_material(class, mode);
+            let defaults = sixng_core::material::gltf_fields(&material["extras"]["classification"], false);
+            if let Some(fields) = defaults["pbrMetallicRoughness"].as_object() {
+                material["pbrMetallicRoughness"] = Value::Object(fields.clone());
+            }
+            let before = triangle(&material);
+            let prepared = prepare_direct(&before).unwrap().unwrap();
+            let parsed = Glb::read(&prepared).unwrap();
+            assert_eq!(parsed.binary, Glb::read(&before).unwrap().binary);
+            assert_eq!(parsed.json["images"][0]["uri"], "openvi-ttpf:0000000000000002");
+            assert_eq!(parsed.json["images"].as_array().unwrap().len(), 1);
+            assert_eq!(parsed.json["materials"][0]["alphaMode"], mode);
+            let mut legacy = material.clone();
+            legacy["pbrMetallicRoughness"] = serde_json::json!({"baseColorTexture":{"index":0}});
+            let direct = parts(&prepared, |uri, alpha| {
+                assert_eq!(uri, "openvi-ttpf:0000000000000002");
+                assert_eq!(alpha, mode != "OPAQUE");
+                7
+            })
+            .unwrap();
+            let full = parts(&triangle(&legacy), |_, _| 7).unwrap();
+            assert_eq!(pack(&direct), pack(&full));
+        }
+    }
+
+    #[test]
+    fn missing_colour_matches_legacy_average_and_keeps_decal_transparency() {
+        let mut material = static_material("decal", "BLEND");
+        material["extras"]["textures"][1]["status"] = "not found".into();
+        material["extras"]["textures"][2]["status"] = "not found".into();
+        material["extras"]["texture_fallback"] =
+            serde_json::json!({"source": "neutral grey (no decoded colour texture); alpha 0"});
+        let prepared = prepare_direct_with_mean(&triangle(&material), |_| None)
+            .unwrap()
+            .unwrap();
+        let doc = Glb::read(&prepared).unwrap().json;
+        assert_eq!(
+            doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"],
+            serde_json::json!([128.0_f32 / 255.0, 128.0_f32 / 255.0, 128.0_f32 / 255.0, 0.0])
+        );
+        assert!(parts(&prepared, |_, _| panic!("no bound colour")).unwrap().is_empty());
+
+        let mut doc = Glb::read(&triangle(&static_material("opaque", "OPAQUE"))).unwrap().json;
+        // Repeated references count independently, as they do in a full export.
+        let repeated = doc["materials"][0]["extras"]["textures"][1].clone();
+        doc["materials"][0]["extras"]["textures"]
+            .as_array_mut()
+            .unwrap()
+            .push(repeated);
+        assert_eq!(
+            average_colour(&doc, &mut |hash| match hash {
+                2 => Some([10.0, 20.0, 30.0, 255.0]),
+                3 => Some([100.0, 110.0, 120.0, 255.0]),
+                _ => panic!("normal reference should not be sampled"),
+            }),
+            Some([40.0, 50.0, 60.0, 255.0])
+        );
+        assert_eq!(average_colour(&doc, &mut |_| None), None);
+    }
+
+    #[test]
+    fn preset_and_unresolved_materials_use_the_legacy_exporter() {
+        let mut material = static_material("opaque", "OPAQUE");
+        material["extras"]["classification"]["family"] = "vehicle body".into();
+        assert!(prepare_direct(&triangle(&material)).unwrap().is_none());
+        let mut material = static_material("opaque", "OPAQUE");
+        material["extras"]["stitches"] = serde_json::json!({"uv_set": 2});
+        assert!(prepare_direct(&triangle(&material)).unwrap().is_none());
+        let mut material = static_material("opaque", "OPAQUE");
+        material["extras"]["textures"] = serde_json::json!([]);
+        material["extras"]["texture_fallback"] = serde_json::json!({"role": "base_color"});
+        assert!(prepare_direct(&triangle(&material)).unwrap().is_none());
+        let material = static_material("alpha", "BLEND");
+        assert!(prepare_direct(&triangle(&material)).unwrap().is_none());
+        let mut material = static_material("opaque", "OPAQUE");
+        material["pbrMetallicRoughness"]["baseColorTexture"] = serde_json::json!({"index": 0});
+        assert!(prepare_direct(&triangle(&material)).unwrap().is_none());
     }
 
     #[test]

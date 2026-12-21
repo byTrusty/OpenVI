@@ -753,9 +753,9 @@ export function mountWorld(
     };
     select(tree, camera.position, scale, expanded, {
       ready: (node) => modelOf(node) !== null,
-      want: (node, priority) => {
+      want: (node, priority, fallback) => {
         // Load near the camera first; distant skyline models must not hold up local detail.
-        models.want(offset[node] ?? -1, priority, (level[node] ?? 0) >= 2);
+        models.want(offset[node] ?? -1, priority, (level[node] ?? 0) >= 2, fallback);
       },
       closeUpReady,
       show: (node, distance) => {
@@ -967,6 +967,7 @@ export function mountWorld(
     setActive(shown) {
       if (life.disposed || active === shown) return;
       active = shown;
+      models.setActive(shown);
       pressed.clear();
       dragging = null;
       pressedAt = null;

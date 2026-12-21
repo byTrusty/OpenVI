@@ -161,3 +161,23 @@ test('request priorities use camera distance and respect the draw-distance multi
     ],
   );
 });
+
+test('missing visible stand-ins request a fallback slot while their children request refinement', () => {
+  const own = readTree(
+    bytesOf([
+      { x: 0, near: 500, far: 5000, parent: -1, level: 2 },
+      { x: 20, near: 0, far: 100, parent: 0, level: 1 },
+      { x: 30, near: 0, far: 100, parent: -1, level: 0 },
+    ]),
+  );
+  const requests = new Map<number, boolean>();
+  select(own, { x: 0, y: 0, z: 0 }, 1, new Uint8Array(own.count), {
+    ready: () => false,
+    closeUpReady: () => false,
+    show: () => {},
+    want: (node, _priority, fallback) => requests.set(node, fallback),
+  });
+  assert.equal(requests.get(0), true);
+  assert.equal(requests.get(1), false);
+  assert.equal(requests.get(2), false);
+});

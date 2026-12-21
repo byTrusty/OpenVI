@@ -24,35 +24,70 @@ function fixture() {
   return { models, pending };
 }
 
-test('small near-first responses make progress while another model request remains slow', async () => {
+test('each model is delivered independently and completed requests immediately refill a free slot', async () => {
   const { models, pending } = fixture();
   for (let key = 19; key >= 0; key--) models.want(key, key, false);
   models.pump();
-  assert.equal(pending.length, 2);
-  assert.deepEqual(pending[0]?.keys, [0, 1, 2, 3, 4, 5, 6, 7]);
-  assert.deepEqual(pending[1]?.keys, [8, 9, 10, 11, 12, 13, 14, 15]);
-  assert.equal(models.counts.waiting, 20);
+  assert.equal(pending.length, 4);
+  assert.deepEqual(
+    pending.map((p) => p.keys),
+    [[0], [1], [2], [3]],
+  );
   pending[0]?.finish();
   await setImmediate();
-  assert.equal(models.counts.waiting, 12);
-  models.pump();
-  assert.deepEqual(pending[2]?.keys, [16, 17, 18, 19]);
-  pending[1]?.finish();
-  pending[2]?.finish();
-  await setImmediate();
-  assert.equal(models.counts.waiting, 0);
+  assert.equal(models.counts.waiting, 19);
+  assert.deepEqual(pending[4]?.keys, [4]);
   models.dispose();
+  for (const request of pending) request.finish();
+  await setImmediate();
 });
 
-test('leaving the world cancels remaining queued work without starting more requests', async () => {
+test('ground/LOD fallback and local detail both progress while a large prop queue is pending', async () => {
+  const { models, pending } = fixture();
+  for (let key = 0; key < 100; key++) models.want(key, key, false);
+  models.want(1000, 500, true, true);
+  models.want(1001, 600, true, true);
+  models.pump();
+  assert.deepEqual(
+    pending.map((p) => p.keys),
+    [[1000], [0], [1001], [1]],
+  );
+  models.dispose();
+  for (const request of pending) request.finish();
+  await setImmediate();
+});
+
+test('hidden and disposed worlds do not start more requests when in-flight work completes', async () => {
   const { models, pending } = fixture();
   for (let key = 0; key < 30; key++) models.want(key, key, false);
   models.pump();
-  assert.equal(pending.length, 2);
+  models.setActive(false);
+  for (const request of pending) request.finish();
+  await setImmediate();
+  models.pump();
+  assert.equal(pending.length, 4);
+  models.setActive(true);
+  assert.equal(pending.length, 8);
   models.dispose();
   for (const request of pending) request.finish();
   await setImmediate();
   models.pump();
-  assert.equal(pending.length, 2);
+  assert.equal(pending.length, 8);
   assert.equal(models.get(0), undefined);
+});
+
+test('repeated placements of the same asset require only one decode request', async () => {
+  const { models, pending } = fixture();
+  for (let placement = 0; placement < 2000; placement++) models.want(42, placement, false);
+  models.pump();
+  assert.deepEqual(
+    pending.map((p) => p.keys),
+    [[42]],
+  );
+  pending[0]?.finish();
+  await setImmediate();
+  models.want(42, 0, false);
+  models.pump();
+  assert.equal(pending.length, 1);
+  models.dispose();
 });
