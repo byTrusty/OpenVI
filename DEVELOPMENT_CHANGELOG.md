@@ -5,6 +5,32 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.12 — Prioritize nearby map detail and reduce baking overhead (development)
+
+- Prioritizes requested models by camera distance, removing the blanket distant-SLOD preference. Out-of-range
+  children no longer enter the queue or hold up a visible LOD transition. A parent remains as fallback while
+  required children load, and also when none of its children are in range. Draw-distance scaling is retained.
+- Returns eight-model responses instead of waiting for forty models across five internal export batches;
+  two requests may run concurrently. Independent scratch exports bypass the persistent-export index lock.
+  Scratch files still disappear after each response; no permanent mesh or texture payload cache is added.
+- Optimizes openvi-formats in development builds, including mesh packing, normal generation, resizing and BC
+  compression. Existing decoder/dependency optimization remains in place. Normal file-explorer exports retain
+  their existing path and behavior.
+- Renames the map's Detail multiplier to Draw distance. Higher values load a larger area rather than sharpening
+  textures. Updates sun shadows on streaming/placement, camera-position and lighting changes rather than every
+  display frame; the existing shadow resolution remains unchanged.
+- Read-only marina scheduling simulation: the first nearby LOD is reached after 8 requested models versus
+  528 previously; total requested keys fall from 1,604 to 1,459. This models request order, not live load time.
+- Synthetic 30,000-vertex/512-pixel texture fixture: mean bake time falls from about 274 ms to 13 ms on this
+  machine (three runs each). This isolates baking and does not include archive reads or the complete map load.
+- Regression tests cover distance priorities, scaled child ranges, fallback rendering, responsive small batches,
+  disposed queues and scratch exports proceeding while the persistent index lock is held.
+- Validation: 166 Rust tests and 59 frontend tests passed, along with strict clippy, lint, type checking and
+  formatting. Built and independently verified the signed private 0.32.12 installer, installed it locally and
+  reopened OpenVI. The installed application and converter match the build.
+- Live marina timing and resource use still need comparison. Full material-texture PNG conversion remains a
+  separate source of work; this change does not claim to eliminate it. No public release or tag.
+
 ## 0.32.11 — Retain the loaded map between tabs (development)
 
 - Keeps the Map section's existing WebGL scene mounted when switching tabs or opening a model. The loaded

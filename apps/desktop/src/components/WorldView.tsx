@@ -576,10 +576,10 @@ export function WorldView({
           {layerError && <p className="text-destructive select-text">{layerError}</p>}
         </fieldset>
         <div className="mt-3 flex items-center gap-2 text-muted-foreground">
-          Detail
+          Draw distance
           <button
             type="button"
-            title="Details from less far: faster"
+            title="Draw a smaller area: fewer models to load"
             onClick={() => setDetail(Math.max(detail - 0.25, 0.5))}
             className="ml-auto size-6 rounded-sm bg-secondary text-foreground"
           >
@@ -588,7 +588,7 @@ export function WorldView({
           <span className="w-16 text-center font-mono text-foreground">×{detail}</span>
           <button
             type="button"
-            title="Details from farther: slower"
+            title="Draw a larger area: more models to load"
             onClick={() => setDetail(Math.min(detail + 0.25, 3))}
             className="size-6 rounded-sm bg-secondary text-foreground"
           >

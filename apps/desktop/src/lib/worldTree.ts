@@ -91,23 +91,30 @@ export function select(
       (place[node * 10 + 2] ?? 0) - eye.z,
     );
   const stack: number[] = [];
-  const want = (node: number, away: number) => hooks.want(node, away / Math.max(near[node] ?? 0, far[node] ?? 0, 100));
+  const inRange = (node: number) => distance(node) <= (far[node] ?? 0) * scale;
+  const want = (node: number, away: number) => hooks.want(node, away);
   const visit = (node: number) => {
     const away = distance(node);
     const gives = near[node] ?? 0;
     if (gives > 0 && away < gives * scale) {
       const first = firstChild[node] ?? -1;
       let all = true;
+      let relevant = 0;
       for (let child = first; child !== -1; child = nextSibling[child] ?? -1) {
+        if (!inRange(child)) continue;
+        relevant++;
         if (hooks.ready(child)) continue;
         all = false;
         want(child, distance(child));
       }
       // Only what is drawn up close is under it: that is streamed by cells.
       if (first === -1) all = hooks.closeUpReady(node);
+      else if (relevant === 0) all = false;
       if (all) {
         expanded[node] = 1;
-        for (let child = first; child !== -1; child = nextSibling[child] ?? -1) stack.push(child);
+        for (let child = first; child !== -1; child = nextSibling[child] ?? -1) {
+          if (inRange(child)) stack.push(child);
+        }
         return;
       }
     }

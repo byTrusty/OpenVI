@@ -14,8 +14,8 @@ const mipsOf = (side: number) => Math.log2(side) - 3;
 const LAYERS = 128;
 
 /** Models asked of the backend at once, and how many requests run. */
-const BATCH = 40;
-const AT_ONCE = 3;
+const BATCH = 8;
+const AT_ONCE = 2;
 const TEXTURES = 64;
 
 /** Vertices kept; past it, the models unseen the longest go. */
@@ -65,11 +65,14 @@ class Layers {
   private readonly handle: WebGLTexture;
   private readonly format: number;
 
-  constructor(
-    private readonly renderer: THREE.WebGLRenderer,
-    readonly block: number,
-    readonly side: number,
-  ) {
+  private readonly renderer: THREE.WebGLRenderer;
+  readonly block: number;
+  readonly side: number;
+
+  constructor(renderer: THREE.WebGLRenderer, block: number, side: number) {
+    this.renderer = renderer;
+    this.block = block;
+    this.side = side;
     const gl = renderer.getContext();
     if (!(gl instanceof WebGL2RenderingContext)) throw new Error('This view needs WebGL 2');
     this.gl = gl;
@@ -155,11 +158,14 @@ class Page {
   private wasted = 0;
   private instances = 256;
 
-  constructor(
-    readonly layers: Layers,
-    readonly kind: number,
-    readonly bothSides: boolean,
-  ) {
+  readonly layers: Layers;
+  readonly kind: number;
+  readonly bothSides: boolean;
+
+  constructor(layers: Layers, kind: number, bothSides: boolean) {
+    this.layers = layers;
+    this.kind = kind;
+    this.bothSides = bothSides;
     this.material = materialOf(layers.texture, kind, bothSides);
     this.mesh = new THREE.BatchedMesh(this.instances, this.vertices, this.indices, this.material);
     // Placements out of sight are left out before they come here.
@@ -318,10 +324,13 @@ export class WorldModels {
   error: string | null = null;
   private readonly gone = () => this.disposed;
 
-  constructor(
-    private readonly renderer: THREE.WebGLRenderer,
-    private readonly source: ModelSource,
-  ) {}
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly source: ModelSource;
+
+  constructor(renderer: THREE.WebGLRenderer, source: ModelSource) {
+    this.renderer = renderer;
+    this.source = source;
+  }
 
   get(key: number): Model | undefined {
     return this.models.get(key);

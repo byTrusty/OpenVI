@@ -220,6 +220,8 @@ export function mountWorld(
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   sun.castShadow = true;
+  sun.shadow.autoUpdate = false;
+  sun.shadow.needsUpdate = true;
   sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
   const reach = sun.shadow.camera;
   reach.left = -SHADOW_REACH;
@@ -276,6 +278,7 @@ export function mountWorld(
    * the game's. How it exposes its pictures is not known: strengths are read as more or less than the usual.
    */
   function light() {
+    sun.shadow.needsUpdate = true;
     const key = weather ? weatherAt(weather, hour) : null;
     const cover = weather?.clouds ?? 0;
     // The game's own colours turn to dawn at six and to dusk before eight.
@@ -715,6 +718,7 @@ export function mountWorld(
   /** Works out what is drawn from here, and what is missing. */
   function update() {
     if (!active || !tree) return;
+    sun.shadow.needsUpdate = true;
     wide.copy(camera);
     wide.fov = Math.min(camera.fov + 30, 130);
     wide.far = camera.far;
@@ -738,7 +742,7 @@ export function mountWorld(
         const state = models.get(part.model)?.state;
         if (state === 'ready' || state === 'missing') continue;
         all = false;
-        models.want(part.model, 1 + away / Math.max(part.far, 40), false);
+        models.want(part.model, away, false);
       }
       whole.set(key, all);
     }
@@ -750,9 +754,8 @@ export function mountWorld(
     select(tree, camera.position, scale, expanded, {
       ready: (node) => modelOf(node) !== null,
       want: (node, priority) => {
-        // The coarsest first: the whole world, then the rest.
-        const coarse = (level[node] ?? 0) >= 4 ? -100 : 0;
-        models.want(offset[node] ?? -1, coarse + priority, (level[node] ?? 0) >= 2);
+        // Load near the camera first; distant skyline models must not hold up local detail.
+        models.want(offset[node] ?? -1, priority, (level[node] ?? 0) >= 2);
       },
       closeUpReady,
       show: (node, distance) => {
@@ -911,6 +914,7 @@ export function mountWorld(
     shadowAt.copy(camera.position).applyQuaternion(towardsSun.setFromUnitVectors(sunDirection, UP).invert());
     shadowAt.set(Math.round(shadowAt.x / texel) * texel, shadowAt.y, Math.round(shadowAt.z / texel) * texel);
     shadowAt.applyQuaternion(towardsSun.invert());
+    if (!sun.target.position.equals(shadowAt)) sun.shadow.needsUpdate = true;
     sun.target.position.copy(shadowAt);
     sun.position.copy(shadowAt).addScaledVector(sunDirection, SHADOW_DEPTH / 2);
     sun.target.updateMatrixWorld();
@@ -986,6 +990,7 @@ export function mountWorld(
     setShadows(shown) {
       renderer.shadowMap.enabled = shown;
       sun.castShadow = shown;
+      sun.shadow.needsUpdate = true;
     },
     setWalking(shapes, load) {
       for (const piece of ground?.shown.values() ?? []) dropShape(piece);

@@ -73,3 +73,91 @@ test('models alone are drawn within their distance, and distances stretch', () =
   assert.deepEqual(drawn(-60, [], true, 4).expanded, [1, 1, 0, 0]);
   assert.deepEqual(drawn(-301, [], true, 4).shown, [2]);
 });
+
+test('out-of-range children neither block nearby detail nor enter the request queue', () => {
+  const own = readTree(
+    bytesOf([
+      { x: 0, near: 2000, far: 5000, parent: -1, level: 2 },
+      { x: 20, near: 0, far: 100, parent: 0, level: 1 },
+      { x: 1000, near: 0, far: 100, parent: 0, level: 1 },
+    ]),
+  );
+  const shown: number[] = [],
+    wanted: number[] = [];
+  const expanded = new Uint8Array(own.count);
+  const run = (ready: number[]) => {
+    shown.length = 0;
+    wanted.length = 0;
+    select(own, { x: 0, y: 0, z: 0 }, 1, expanded, {
+      ready: (n) => ready.includes(n),
+      want: (n) => wanted.push(n),
+      closeUpReady: () => true,
+      show: (n) => shown.push(n),
+    });
+  };
+  run([0]);
+  assert.deepEqual(shown, [0]);
+  assert.deepEqual(wanted, [1]);
+  run([0, 1]);
+  assert.deepEqual(shown, [1]);
+  assert.deepEqual(wanted, []);
+  assert.equal(expanded[0], 1);
+});
+
+test('a parent remains as fallback when none of its children are in range', () => {
+  const own = readTree(
+    bytesOf([
+      { x: 0, near: 2000, far: 5000, parent: -1, level: 2 },
+      { x: 1000, near: 0, far: 100, parent: 0, level: 1 },
+    ]),
+  );
+  const shown: number[] = [],
+    wanted: number[] = [];
+  const expanded = new Uint8Array(own.count);
+  select(own, { x: 0, y: 0, z: 0 }, 1, expanded, {
+    ready: (n) => n === 0,
+    want: (n) => wanted.push(n),
+    closeUpReady: () => true,
+    show: (n) => shown.push(n),
+  });
+  assert.deepEqual(shown, [0]);
+  assert.deepEqual(wanted, []);
+  assert.equal(expanded[0], 0);
+});
+
+test('request priorities use camera distance and respect the draw-distance multiplier', () => {
+  const own = readTree(
+    bytesOf([
+      { x: 20, near: 0, far: 100, parent: -1, level: 0 },
+      { x: 1000, near: 0, far: 20000, parent: -1, level: 5 },
+      { x: 250, near: 0, far: 100, parent: -1, level: 0 },
+    ]),
+  );
+  const priorities = new Map<number, number>();
+  const run = (scale: number) => {
+    priorities.clear();
+    select(own, { x: 0, y: 0, z: 0 }, scale, new Uint8Array(own.count), {
+      ready: () => false,
+      want: (n, priority) => priorities.set(n, priority),
+      closeUpReady: () => true,
+      show: () => {},
+    });
+  };
+  run(1);
+  assert.deepEqual(
+    [...priorities].sort((a, b) => a[1] - b[1]),
+    [
+      [0, 20],
+      [1, 1000],
+    ],
+  );
+  run(3);
+  assert.deepEqual(
+    [...priorities].sort((a, b) => a[1] - b[1]),
+    [
+      [0, 20],
+      [2, 250],
+      [1, 1000],
+    ],
+  );
+});

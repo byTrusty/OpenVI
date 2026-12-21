@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use rayon::prelude::*;
@@ -172,6 +172,13 @@ fn model_glbs(
     model_glbs_to(workspace, game_root, work_dir, offsets, progress, None)
 }
 
+type KnownGlbs = (PathBuf, BTreeMap<u64, PathBuf>);
+
+fn persistent_glbs() -> &'static Mutex<Option<KnownGlbs>> {
+    static MEMORY: std::sync::OnceLock<Mutex<Option<KnownGlbs>>> = std::sync::OnceLock::new();
+    MEMORY.get_or_init(Default::default)
+}
+
 fn model_glbs_to(
     workspace: &Workspace,
     game_root: &Path,
@@ -189,20 +196,24 @@ fn model_glbs_to(
             .join(format!("{}_{}", version(&archive.path), stores_version(game_root)))
     });
     let known_path = out.join("glbs.json");
-    type Known = (PathBuf, BTreeMap<u64, PathBuf>);
-    static MEMORY: std::sync::OnceLock<std::sync::Mutex<Option<Known>>> = std::sync::OnceLock::new();
-    let mut held = MEMORY
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    if held.as_ref().is_none_or(|(path, _)| *path != known_path) {
+    // Each streaming batch owns its scratch directory. It must not wait behind the shared
+    // persistent-export index while another batch decodes unrelated models and textures.
+    let mut held = temporary
+        .is_none()
+        .then(|| persistent_glbs().lock().unwrap_or_else(|poison| poison.into_inner()));
+    let mut transient: Option<KnownGlbs> = None;
+    let state = match held.as_mut() {
+        Some(held) => &mut **held,
+        None => &mut transient,
+    };
+    if state.as_ref().is_none_or(|(path, _)| *path != known_path) {
         let read = std::fs::read(&known_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        *held = Some((known_path.clone(), read));
+        *state = Some((known_path.clone(), read));
     }
-    let Some((_, known)) = held.as_mut() else {
+    let Some((_, known)) = state.as_mut() else {
         anyhow::bail!("the exported models are not known");
     };
     let mut wanted_offsets: HashSet<u64> = HashSet::new();
@@ -249,7 +260,7 @@ fn model_glbs_to(
         }
         left = again;
     }
-    if changed {
+    if changed && temporary.is_none() {
         std::fs::create_dir_all(&out)?;
         std::fs::write(&known_path, serde_json::to_vec(known)?)?;
     }
@@ -805,6 +816,33 @@ pub fn interior_scene(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_exports_do_not_wait_for_the_persistent_index_lock() {
+        let root = std::env::temp_dir().join(format!("openvi-stream-export-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(MAP_ARCHIVE), crate::fixtures::archive().0).unwrap();
+        let work = root.join("work");
+        crate::scan_archive(&root.join(MAP_ARCHIVE), MAP_ARCHIVE, &work.join("index"), |_, _, _| {}).unwrap();
+        let scratch = work.join("scratch-check");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let held = persistent_glbs().lock().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let thread_root = root.clone();
+        let worker = std::thread::spawn(move || {
+            let workspace = Workspace::new(&thread_root, &work);
+            let result = model_glbs_to(&workspace, &thread_root, &work, &[], |_, _| {}, Some(&scratch));
+            let _ = send.send(result.map(|models| models.is_empty()));
+        });
+        // Release even on regression so the worker can finish and the test cannot deadlock.
+        let result = receive.recv_timeout(std::time::Duration::from_secs(3));
+        drop(held);
+        worker.join().unwrap();
+        assert!(result.unwrap().unwrap());
+        assert!(!root.join("work/scratch-check/glbs.json").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn composes_translation_rotation_and_scale() {
