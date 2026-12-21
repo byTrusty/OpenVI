@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Activity, type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -9,6 +10,7 @@ import { ClothesView, GarmentPreview } from './components/ClothesView';
 import { ContextMenu } from './components/ContextMenu';
 import { CutscenesView } from './components/CutscenesView';
 import { DocumentView, isViewable } from './components/DocumentView';
+import { EditModeWarning } from './components/EditModeWarning';
 import { EmptyState } from './components/EmptyState';
 import { ExportDialog } from './components/ExportDialog';
 import { FileList } from './components/FileList';
@@ -18,6 +20,7 @@ import { InteriorPreview } from './components/InteriorPreview';
 import { InteriorsView } from './components/InteriorsView';
 import { MapView } from './components/MapView';
 import { MiningView } from './components/MiningView';
+import { ModsDialog } from './components/ModsDialog';
 import { OutfitEditor } from './components/OutfitEditor';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ScanPanel } from './components/ScanPanel';
@@ -67,6 +70,8 @@ import {
 } from './lib/places';
 import { sectionInfo, sections } from './lib/sections';
 
+type ModTarget = { key?: string; normal?: boolean; model?: string };
+
 const lastFolderKey = 'openvi.lastGameFolder';
 
 function percent(done: number, total: number): string {
@@ -92,6 +97,36 @@ function typing(target: EventTarget | null): boolean {
 
 export function App() {
   const [root, setRoot] = useState<string | null>(null);
+  const [editMode, setEditMode] = useState(false);
+  const [editPrompt, setEditPrompt] = useState<{ target?: ModTarget } | null>(null);
+  useEffect(() => {
+    setEditMode(false);
+    setEditPrompt(null);
+    setMods(null);
+    void invoke('mod_edit_mode', { enabled: false }).catch(() => {});
+  }, [root]);
+  async function changeEditMode(enabled: boolean) {
+    setEditMode(await invoke<boolean>('mod_edit_mode', { enabled }));
+  }
+  const [mods, setMods] = useState<ModTarget | null>(null);
+  useEffect(() => {
+    function showImport(target: ModTarget) {
+      if (editMode) setMods(target);
+      else setEditPrompt({ target });
+    }
+    function importTexture(event: WindowEventMap['openvi-import-texture']) {
+      showImport(event.detail);
+    }
+    function importModel(event: WindowEventMap['openvi-import-model']) {
+      showImport(event.detail);
+    }
+    window.addEventListener('openvi-import-texture', importTexture);
+    window.addEventListener('openvi-import-model', importModel);
+    return () => {
+      window.removeEventListener('openvi-import-texture', importTexture);
+      window.removeEventListener('openvi-import-model', importModel);
+    };
+  }, [editMode]);
   const [listing, setListing] = useState<Listing | null>(null);
   const [history, setHistory] = useState<History>({ stack: [], index: -1 });
   const [tree, setTree] = useState<Record<string, Entry[]>>({});
@@ -609,6 +644,8 @@ export function App() {
           onIndex={() => void runIndex()}
           onStopIndex={() => void stopIndex()}
           onHelp={() => setHelp(true)}
+          editMode={editMode}
+          onMods={root ? () => (editMode ? setMods({}) : setEditPrompt({})) : null}
         />
         {root && <SectionTabs current={section} onSelect={openSection} />}
         {root && listing && rootCrumb && place ? (
@@ -684,6 +721,28 @@ export function App() {
         />
         {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
         {exporting && root && <ExportDialog root={root} entries={exporting} onClose={() => setExporting(null)} />}
+        {editPrompt && root && (
+          <EditModeWarning
+            onCancel={() => setEditPrompt(null)}
+            onContinue={async () => {
+              await changeEditMode(true);
+              const target = editPrompt.target;
+              setEditPrompt(null);
+              if (target) setMods(target);
+            }}
+          />
+        )}
+        {mods && root && (
+          <ModsDialog
+            game={root}
+            editMode={editMode}
+            onEditMode={changeEditMode}
+            initialKey={mods.key}
+            initialNormal={mods.normal}
+            initialModel={mods.model}
+            onClose={() => setMods(null)}
+          />
+        )}
         {help && <HelpDialog root={root} onClose={() => setHelp(false)} />}
       </div>
     </GameRootContext.Provider>

@@ -17,6 +17,7 @@ mod job;
 mod map;
 mod mining;
 mod model;
+mod mods;
 mod movies;
 mod names;
 mod outfits;
@@ -44,9 +45,19 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(mods::Mods::default())
         .manage(index::Indexing::default())
         .manage(batch::Batch::default())
         .invoke_handler(tauri::generate_handler![
+            mods::mod_edit_mode,
+            mods::mod_open_location,
+            mods::mod_runners,
+            mods::mod_environment,
+            mods::mod_setup,
+            mods::mod_import,
+            mods::mod_import_texture,
+            mods::mod_change,
+            mods::mod_smoke_test,
             fs::list_dir,
             archive::open_archive,
             index::index_game,

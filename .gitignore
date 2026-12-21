@@ -217,6 +217,14 @@ vite.config.ts.timestamp-*
 .nx/workspace-data
 .nx/migrate-runs
 
+# Generated loader/converter resources contain redistributable tools, never game assets.
+apps/desktop/src-tauri/resources/mod-tools/
+__pycache__/
+*.pyc
+
 # Private updater signing material belongs outside the checkout.
 *.key
 *.key.dpapi
+
+# Local Visual Studio workspace state
+.vs/

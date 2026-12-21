@@ -1,0 +1,5 @@
+VISE by letilav0, MIT license.
+https://github.com/letilav0/VISE
+Tag v0.9.1, commit 9fea479fcf67e9f4b1d04b67640e50acb59873b8.
+Only dgtex.py, ttpf.py and rhash.py are used. No game data is included.
+Files are unmodified; OpenVI-specific import restrictions live in texture_tool.py.

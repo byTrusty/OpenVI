@@ -1,11 +1,12 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { Download } from 'lucide-react';
+import { Download, Upload } from 'lucide-react';
 import { useContext, useEffect, useMemo, useState } from 'react';
 
 import { type Outcome, runExport } from '../lib/actions';
 import { saveMaterialTextures } from '../lib/export';
 import { GameRootContext } from '../lib/gameRoot';
 import { type MaterialReport, modelMaterials } from '../lib/model';
+import { requestTextureImport } from '../lib/mods';
 import type { SceneHandle } from '../lib/scene';
 import { SavedNote } from './copy';
 
@@ -196,6 +197,18 @@ export function MaterialsPanel({ glb, handle }: { glb: string | null; handle: Sc
                     >
                       {slot.status}
                     </span>
+                    {slot.textureHash && (
+                      <button
+                        type="button"
+                        className="mt-1 inline-flex items-center gap-1 rounded-sm px-1 py-0.5 text-foreground hover:bg-muted"
+                        title="Import an edited PNG or DDS into the separate mods folder"
+                        onClick={() => {
+                          if (slot.textureHash) requestTextureImport(slot.textureHash, slot.role === 'normal');
+                        }}
+                      >
+                        <Upload className="size-3" /> Import replacement
+                      </button>
+                    )}
                   </span>
                 </li>
               ))}

@@ -1,6 +1,6 @@
 [package]
 name = "openvi-engine"
-version = "0.31.1"
+version = "0.31.2"
 description = "OpenVI's own reader of GTA VI files, replacing sixng-core module by module"
 authors = ["Théo BIET"]
 license = "GPL-3.0-only"

@@ -34,6 +34,7 @@ mod shelf;
 mod source;
 pub mod text;
 mod texture_data;
+pub mod texture_import;
 pub mod weapons;
 pub mod weather;
 pub mod world;

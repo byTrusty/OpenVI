@@ -6,6 +6,8 @@ import {
   CircleHelp,
   Database,
   FolderOpen,
+  Package,
+  Shield,
   Search,
   Square,
   X,
@@ -36,6 +38,8 @@ type ToolbarProps = {
   onIndex: () => void;
   onStopIndex: () => void;
   onHelp: () => void;
+  onMods: (() => void) | null;
+  editMode: boolean;
 };
 
 export function ToolButton({
@@ -44,18 +48,21 @@ export function ToolButton({
   disabled,
   onClick,
   children,
+  pressed,
 }: {
   icon: ComponentType<{ className?: string }>;
   label: string;
   disabled?: boolean;
   onClick: () => void;
   children?: ReactNode;
+  pressed?: boolean;
 }) {
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
+      aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
       className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
@@ -166,6 +173,17 @@ export function Toolbar(props: ToolbarProps) {
           </button>
         )}
       </div>
+      <ToolButton
+        icon={props.editMode ? Package : Shield}
+        label={props.editMode ? 'Mods and imports (Edit Mode is on)' : 'Enter Edit Mode'}
+        pressed={props.editMode}
+        disabled={!props.onMods}
+        onClick={() => props.onMods?.()}
+      >
+        <span className={props.editMode ? 'text-xs text-primary' : 'text-xs'}>
+          {props.editMode ? 'Mods' : 'Edit Mode'}
+        </span>
+      </ToolButton>
       <ToolButton icon={CircleHelp} label="Help and shortcuts (F1)" onClick={props.onHelp} />
     </header>
   );

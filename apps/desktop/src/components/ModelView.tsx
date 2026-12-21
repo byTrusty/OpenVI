@@ -1,9 +1,10 @@
-import { Eye, FolderDown, Focus, Palette } from 'lucide-react';
+import { Eye, FolderDown, FolderUp, Focus, Palette } from 'lucide-react';
 import { type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 
 import { type Outcome, runExport } from '../lib/actions';
 import { saveModel } from '../lib/export';
 import { GameRootContext } from '../lib/gameRoot';
+import { requestModelImport } from '../lib/mods';
 import { isAssembly, type ModelStats, type RenderMode, type Side } from '../lib/scene';
 import { AnimationBar } from './AnimationBar';
 import { CaptureButtons } from './CaptureButtons';
@@ -128,6 +129,18 @@ export function ModelView({
             >
               <FolderDown className="size-3.5" />
               <span className="hidden lg:inline">Export</span>
+            </button>
+          )}
+          {!assembly && !ownExport && (
+            <button
+              type="button"
+              title={`Import a replacement for ${title} into the separate mods folder`}
+              disabled={!root}
+              onClick={() => requestModelImport(title)}
+              className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
+            >
+              <FolderUp className="size-3.5" />
+              <span className="hidden lg:inline">Import</span>
             </button>
           )}
           <label className="flex items-center gap-1" title={modes.find((item) => item.mode === mode)?.hint}>
