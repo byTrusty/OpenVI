@@ -22,6 +22,7 @@ pub mod hair;
 pub mod index_cache;
 pub mod map;
 pub mod material_export;
+pub mod metadata_names;
 pub mod model;
 pub mod model_import;
 pub mod model_package;
@@ -195,22 +196,28 @@ pub fn scan_archive(
     cache_dir: &Path,
     progress: impl Fn(ScanPhase, u64, u64) + Send + Sync + 'static,
 ) -> Result<ArchiveScan> {
-    // Already scanned as the archive is now: the index in memory, without parsing its file again.
-    if let Some(index) = current_scan(path, archive_id, cache_dir) {
-        return Ok(ArchiveScan {
-            entries: index.entries.iter().cloned().map(ArchiveEntry::from).collect(),
-            coverage: index.stats.coverage,
-        });
-    }
     let progress = Arc::new(progress);
-    let carving = Arc::clone(&progress);
-    let mut index = scan::build_index(
-        path,
-        archive_id,
-        cache_dir,
-        false,
-        Some(Arc::new(move |done, total| carving(ScanPhase::Carving, done, total))),
-    )?;
+    // Reuse the existing carve result; a naming upgrade never rescans compressed streams.
+    let mut index = if let Some(index) = current_scan(path, archive_id, cache_dir) {
+        if metadata_names::index_names_current(cache_dir, archive_id, index.size, index.mtime)
+            || !metadata_names::archive_matches(path, &index)
+        {
+            return Ok(ArchiveScan {
+                entries: index.entries.iter().cloned().map(ArchiveEntry::from).collect(),
+                coverage: index.stats.coverage,
+            });
+        }
+        index.as_ref().clone()
+    } else {
+        let carving = Arc::clone(&progress);
+        scan::build_index(
+            path,
+            archive_id,
+            cache_dir,
+            false,
+            Some(Arc::new(move |done, total| carving(ScanPhase::Carving, done, total))),
+        )?
+    };
     if !index.names_done {
         let naming = Arc::clone(&progress);
         sixng_core::export::recover_names(
@@ -219,6 +226,11 @@ pub fn scan_archive(
             Arc::new(move |_, done, total| naming(ScanPhase::Naming, done, total)),
         )?;
         scan::save_index(cache_dir, &index)?;
+    }
+    if !metadata_names::index_names_current(cache_dir, archive_id, index.size, index.mtime) {
+        metadata_names::recover(path, cache_dir, &mut index, |done, total| {
+            progress(ScanPhase::Naming, done, total)
+        })?;
     }
     // The scan is saved whole: its segment checkpoints (only there to resume an interrupted scan, one set per size
     // and time of the archive) would pile up at every change, a gigabyte at a time for the big archives.

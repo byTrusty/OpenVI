@@ -292,6 +292,20 @@ class ModelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exceeds"):
                 scene.primitives()
 
+    def test_reuses_existing_material_only_within_original_shader_family(self):
+        with tempfile.TemporaryDirectory() as folder:
+            template,meta,fields=fixture(folder)
+            info=json.loads(meta.read_text());info["shaders"].append({"name_hash":"12345678"});meta.write_text(json.dumps(info))
+            model=source(folder,gltf=True);doc=json.loads(model.read_text());doc["materials"][0]["name"]="shader01_12345678";model.write_text(json.dumps(doc))
+            out=pathlib.Path(folder)/"rebound.zdr";replace(model,template,meta,out)
+            data=out.read_bytes();size=struct.unpack_from("<I",data,8)[0]&~15;system=data[16:16+size]
+            table=sp(system,fields["model"]+32)
+            self.assertEqual(struct.unpack_from("<H",system,table)[0],1)
+            self.assertEqual(json.loads((pathlib.Path(folder)/"geometry-check.json").read_text())["geometries"][0]["shader"],1)
+            info["shaders"][1]["name_hash"]="87654321";meta.write_text(json.dumps(info));doc["materials"][0]["name"]="shader01_87654321";model.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(ValueError,"compatible"):
+                replace(model,template,meta,pathlib.Path(folder)/"refused.zdr")
+
     def test_bad_material_or_missing_geometry_leaves_no_output(self):
         with tempfile.TemporaryDirectory() as folder:
             template, meta, _ = fixture(folder)

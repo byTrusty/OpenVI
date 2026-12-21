@@ -240,6 +240,24 @@ pub fn find_model(index_dir: &Path, query: &str) -> Result<Option<ModelLocation>
     Ok(named_model(&index.entries, query))
 }
 
+/// Actual named members of one indexed resource, retaining the container's physical identity.
+pub fn group_members(index_dir: &Path, archive_id: &str, offset: u64) -> Result<Vec<String>> {
+    let index = crate::index_cache::load(index_dir, archive_id)?;
+    let entry = index
+        .entries
+        .iter()
+        .find(|entry| entry.off == offset)
+        .context("Model resource not indexed")?;
+    ensure_group(entry)
+}
+
+fn ensure_group(entry: &sixng_core::scan::Entry) -> Result<Vec<String>> {
+    if !is_model(entry) {
+        bail!("Resource is not a model");
+    }
+    Ok(entry.members.clone())
+}
+
 fn lod_locations(entries: &[sixng_core::scan::Entry], filter: &str) -> Vec<ModelLocation> {
     let filter = filter.trim().to_ascii_lowercase();
     let mut models = Vec::new();
@@ -662,6 +680,10 @@ mod tests {
         group.rtype = Some("dr".into());
         group.name = Some("synthetic_group".into());
         group.members = vec!["synthetic_roof_lod".into(), "synthetic_building_lod".into()];
+        assert_eq!(ensure_group(&group).unwrap(), group.members);
+        let mut unrelated = group.clone();
+        unrelated.rtype = None;
+        assert!(ensure_group(&unrelated).is_err());
         let found = named_model(&[group.clone()], "SYNTHETIC_BUILDING_LOD").unwrap();
         assert_eq!(found.offset, group.off);
         assert_eq!(found.member.as_deref(), Some("synthetic_building_lod"));

@@ -2,6 +2,38 @@
 
 Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history remains in [CHANGELOG.md](CHANGELOG.md).
 
+## 0.32.9 — Verified metadata names and grouped model selection (development)
+
+- Recovers a map metadata resource's own embedded block-descriptor name only when its self-name identifier
+  agrees. Supports the observed inline and pool-string layouts, validates schema bounds and rejects ambiguous,
+  malformed, unrelated or absent names. No guessed names, archive-table access or game-file writes.
+- The one-time upgrade reuses existing scans, reads at most one 64 KiB system stream per candidate and records
+  a small version/state marker. Large or incomplete records remain unnamed. Existing names, types, offsets and
+  grouped member identities are preserved. Global search refreshes when names improve without archive changes.
+- Local naming pass recovered 1,319 verified names from 177,967 bounded metadata candidates, increasing
+  the indexed named-resource count from 281,159 to 282,478 without changing the original archive.
+- Validation: 165 Rust tests, strict clippy, 47 frontend tests, lint, type checks and formatting passed.
+  The packaged converter passed 17 tests; the separate dark-red native model passed independent read-back.
+- Added a model-member selector to grouped previews. A selected member uses its own validated shader table,
+  materials and exports. The warehouse SLOD example contains 20 named members. Combined local origins remain
+  available with a warning about the legacy whole-group material-table limitation. Grouped native rebuilding
+  is still unsupported, so grouped imports are disabled rather than promising a safe round trip.
+- Allows a geometry to reuse another original native material only within the same shader family. Rewrites
+  the known model shader-index field and independently checks the binding, while retaining shader and texture
+  records. Synthetic tests cover compatible reuse and refusal across shader families.
+- Prepared the user's separate dark-red warehouse Blender/GLB/native copies using the existing darker lettering
+  material and palette. Only the two letter materials/colour attributes change in the known-working GLB;
+  geometry and embedded texture image bytes are unchanged. Native positions, triangles, UVs, masks and bindings
+  passed independent read-back. Personal model files are not included in the repository.
+- Live 0.32.8 footage still shows close-range wall detail switching; it is not established whether the replacement,
+  LOD/visibility data or the port's rendering causes it. The user also reports flashes on unmodified clothing.
+  New-letter UV stretching is present in the Blender export. Neither issue is claimed fixed by this update.
+- Built and independently verified the signed private 0.32.9 installer, installed it locally and checked the
+  installed application and converter against the build. Enabled the dark-red warehouse replacement with the
+  previous model saved beside the personal Blender exports; the banner override is unchanged and enabled.
+  The new lettering colour still needs a live retest. Scripting remains excluded.
+- No public release or tag. Source changes stay on main; user game/mod files remain separate.
+
 ## 0.32.8 — Native model round-trip fixes (source update, no public release)
 
 - Moved LODs between Map and Interiors in the toolbar's map-related group.

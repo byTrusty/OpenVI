@@ -180,6 +180,14 @@ impl Index {
         Ok(())
     }
 
+    /// Names can improve while archive size/time stay unchanged. Keep global search in sync.
+    pub fn has_same_named_count(&self, archive: &str, scan: &ArchiveScan) -> Result<bool> {
+        let named: i64=self.connection.query_row(
+            "SELECT count(*) FROM resources r JOIN archives a ON a.id=r.archive_id WHERE a.path=?1 AND r.name IS NOT NULL",
+            [archive],|row|row.get(0))?;
+        Ok(named == scan.entries.iter().filter(|e| e.name.is_some()).count() as i64)
+    }
+
     /// Resources that match `text` (see [`Query`]), at most `limit`, best first.
     pub fn search(&self, text: &str, limit: usize) -> Result<SearchResults> {
         let query = Query::parse(text);
@@ -408,6 +416,24 @@ mod tests {
 
     fn names(results: &SearchResults) -> Vec<&str> {
         results.hits.iter().filter_map(|hit| hit.name.as_deref()).collect()
+    }
+
+    #[test]
+    fn improved_names_refresh_search_without_changing_archive_size_or_time() {
+        let (mut index, dir) = temp_index("recovered-names");
+        let before = scan(vec![resource(0x20, None, None)]);
+        index.store("levels.rpf", 100, 1, &before).unwrap();
+        let after = scan(vec![resource(0x20, Some("synthetic_metadata"), None)]);
+        assert!(index.is_current("levels.rpf", 100, 1).unwrap());
+        assert!(!index.has_same_named_count("levels.rpf", &after).unwrap());
+        index.store("levels.rpf", 100, 1, &after).unwrap();
+        assert!(index.has_same_named_count("levels.rpf", &after).unwrap());
+        assert_eq!(
+            names(&index.search("synthetic_metadata", 10).unwrap()),
+            ["synthetic_metadata"]
+        );
+        drop(index);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

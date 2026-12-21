@@ -51,3 +51,8 @@ export function lodModels(root: string, filter: string): Promise<LodList> {
 export function modelMembers(root: string, filter: string): Promise<LodList> {
   return invoke('model_members', { root, filter });
 }
+
+/** Named members belonging to this exact resource, without exporting a group preview. */
+export function modelGroupMembers(root: string, path: string): Promise<string[]> {
+  return invoke('model_group_members', { root, path });
+}

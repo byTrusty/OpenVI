@@ -234,10 +234,20 @@ def replace(source, template, metadata, output):
             raise ValueError("Multiple primitives target the same native geometry; join them before export")
         material = re.fullmatch(r"shader(\d+)_([0-9a-fA-F]{8})(?:\.\d+)*", primitive["material"])
         bindings = [m["shader_indices"][m["geometries"].index(gi)] for m in info["models"] if gi in m["geometries"]]
+        shader = int(material[1]) if material else -1
         if (not material or not bindings or len(set(bindings)) != 1
-                or int(material[1]) != bindings[0]
-                or material[2].lower() != info["shaders"][bindings[0]]["name_hash"]):
-            raise ValueError(f"{primitive['name']}: original native material binding does not match")
+                or not 0 <= shader < len(info["shaders"])
+                or material[2].lower() != info["shaders"][shader]["name_hash"]
+                or info["shaders"][shader]["name_hash"] != info["shaders"][bindings[0]]["name_hash"]):
+            raise ValueError(f"{primitive['name']}: original native material binding does not match a compatible existing shader")
+        # A binding may reuse another original material of the same shader family.
+        # The native shader and texture records themselves remain byte-for-byte original.
+        for model in info["models"]:
+            if gi not in model["geometries"]:
+                continue
+            slot = model["geometries"].index(gi)
+            table = sp(system, model["struct_off"] - 8 + 32, 2 * len(model["geometries"]))
+            struct.pack_into("<H", system, table + 2 * slot, shader)
         vb = buffers[geo["vertex_buffer"]]["struct_off"]
         ib = buffers[geo["index_buffer"]]["struct_off"]
         record = geo["record_off"] - 8
@@ -247,7 +257,7 @@ def replace(source, template, metadata, output):
         primitive = {**primitive, "attributes": restore_mask_colors(baseline[gi], primitive["attributes"])}
         selected[gi] = primitive
         if unchanged(baseline[gi], primitive):
-            checks.append({"record": geo["record_off"], "preserved": True})
+            checks.append({"record": geo["record_off"], "shader": shader, "preserved": True})
             continue
         decl = sp(system, vb + 64, 320)
         start = u64(system, vb + 24) - GFX
@@ -272,7 +282,7 @@ def replace(source, template, metadata, output):
         # Unknown content word at +0x30: retain it, as OpenRage's reviewed writer does.
         changed[gi] = native_positions(vertex, len(pts))
         original_points[gi] = old_points
-        checks.append({"record": geo["record_off"], "positions": pts.tolist(), "indices": primitive["indices"].tolist(),
+        checks.append({"record": geo["record_off"], "shader": shader, "positions": pts.tolist(), "indices": primitive["indices"].tolist(),
                        "uvs": [primitive["attributes"][key].tolist() for key in sorted(primitive["attributes"])
                                if key.startswith("TEXCOORD_")],
                        "colors": [np.rint(primitive["attributes"][key] * 255).astype(int).tolist()
@@ -365,7 +375,7 @@ def replace(source, template, metadata, output):
     return {"meshes": len(selected), "vertices": sum(len(p["attributes"]["POSITION"]) for p in primitives),
             "triangles": sum(len(p["indices"]) // 3 for p in primitives),
             "bytes": len(result), "rebuiltMeshes": len(changed), "preservedMeshes": len(selected) - len(changed),
-            "streamingBoxes": streaming, "materials": "original native bindings retained",
+            "streamingBoxes": streaming, "materials": "original native materials retained; compatible bindings verified",
             "collision": "original retained", "largestMatchedDisplacement": largest_shift}
 
 

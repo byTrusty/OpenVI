@@ -172,6 +172,8 @@ pub struct Check {
 pub struct GeometryCheck {
     pub record: u64,
     #[serde(default)]
+    pub shader: Option<u16>,
+    #[serde(default)]
     pub preserved: bool,
     #[serde(default)]
     pub positions: Vec<[f32; 3]>,
@@ -198,10 +200,6 @@ pub fn validate(directory: &Path, output: &Path) -> Result<(usize, usize)> {
         "Converted resource changed native shader properties"
     );
     ensure!(
-        serde_json::to_value(&old.models)? == serde_json::to_value(&new.models)?,
-        "Converted resource changed native model grouping or bindings"
-    );
-    ensure!(
         old.geometries.len() == new.geometries.len(),
         "Converted resource changed native geometry ownership"
     );
@@ -210,6 +208,37 @@ pub fn validate(directory: &Path, output: &Path) -> Result<(usize, usize)> {
         check.geometries.len() == new.geometries.len(),
         "Converted geometry report is incomplete"
     );
+    ensure!(old.models.len() == new.models.len(), "Native model count changed");
+    for (previous, current) in old.models.iter().zip(&new.models) {
+        let mut normalized = serde_json::to_value(current)?;
+        normalized["shader_indices"] = serde_json::to_value(&previous.shader_indices)?;
+        ensure!(
+            serde_json::to_value(previous)? == normalized,
+            "Native model grouping changed"
+        );
+        for (slot, &gi) in previous.geometries.iter().enumerate() {
+            let record = old.geometries[gi].record_off;
+            let desired = check
+                .geometries
+                .iter()
+                .find(|g| g.record == record)
+                .and_then(|g| g.shader)
+                .unwrap_or(previous.shader_indices[slot]);
+            ensure!(
+                current.shader_indices[slot] == desired,
+                "Native material binding differs from import"
+            );
+            let before = old
+                .shaders
+                .get(previous.shader_indices[slot] as usize)
+                .context("Original shader missing")?;
+            let after = new.shaders.get(desired as usize).context("Selected shader missing")?;
+            ensure!(
+                before.name_hash == after.name_hash,
+                "Native material reuse crossed shader families"
+            );
+        }
+    }
     let mut vertices = 0;
     let mut triangles = 0;
     let mut seen = std::collections::HashSet::new();

@@ -248,3 +248,19 @@ mod tests {
         assert!(outside.is_err() && no_offset.is_err() && no_vehicles.is_err());
     }
 }
+
+/// Named members of this resource only; no meshes/textures are exported for this list.
+#[tauri::command]
+pub async fn model_group_members(app: AppHandle, root: PathBuf, path: String) -> Result<Vec<String>, String> {
+    let work = index::work_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<String>> {
+        let (archive, offset) = path.rsplit_once('#').context("Select an indexed model resource")?;
+        let offset = u64::from_str_radix(offset, 16)?;
+        let Located { path, relative, .. } = locate(&root, Path::new(archive))?;
+        ensure!(path.is_file() && is_archive(&path), "Model container is not an archive");
+        openvi_formats::model::group_members(&work.join("index"), &relative, offset)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("{error:#}"))
+}

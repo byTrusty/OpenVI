@@ -76,6 +76,7 @@ pub fn run() {
             model::model_lookup,
             model::model_lods,
             model::model_members,
+            model::model_group_members,
             model::vehicle_preview,
             model::vehicle_model_preview,
             model::model_materials,

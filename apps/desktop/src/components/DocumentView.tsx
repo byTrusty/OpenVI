@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { fileImage, filePreview, resourceImage } from '../lib/document';
 import type { Entry } from '../lib/fs';
-import { modelPreview } from '../lib/model';
+import { modelGroupMembers, modelPreview } from '../lib/model';
 import { canPrettify, languageOf, prettify } from '../lib/prettify';
 import { metadataPreview, objectPreview, textPreview } from '../lib/resource';
 import { CodeView } from './CodeView';
@@ -70,6 +70,34 @@ export function DocumentView({
   container?: string;
   initialMaterials?: boolean;
 }) {
+  const selectionKey = `${entry.path}\0${member ?? ''}`;
+  const [selection, setSelection] = useState({ key: selectionKey, name: member ?? '' });
+  const activeMember = selection.key === selectionKey ? selection.name || undefined : member;
+  const [groupNames, setGroupNames] = useState<string[]>([]);
+  const [groupReady, setGroupReady] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setGroupNames([]);
+    setGroupReady(false);
+    if (entry.kind !== 'resource' || !MODEL_TYPES.has(entry.typeName ?? '')) {
+      setGroupReady(true);
+      return;
+    }
+    modelGroupMembers(root, entry.path).then(
+      (names) => {
+        if (current) {
+          setGroupNames(names);
+          setGroupReady(true);
+        }
+      },
+      () => {
+        if (current) setGroupNames([]);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [root, entry.path, entry.kind, entry.typeName]);
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const [wrap, setWrap] = useState(false);
   const [pretty, setPretty] = useState(false);
@@ -85,7 +113,7 @@ export function DocumentView({
     setPretty(false);
     setRaw(false);
     setPrettifyError(null);
-    load(root, entry, member).then(
+    load(root, entry, activeMember).then(
       (content) => {
         if (content.type === 'image') url = content.url;
         if (current) setLoaded({ state: 'ready', content });
@@ -97,7 +125,7 @@ export function DocumentView({
       current = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [root, entry.path, member]);
+  }, [root, entry.path, activeMember]);
 
   const text = loaded.state === 'ready' && loaded.content.type === 'text' ? loaded.content : null;
   const language = useMemo(() => (text ? languageOf(entry.name, text.text) : 'plaintext'), [text, entry.name]);
@@ -113,18 +141,40 @@ export function DocumentView({
   const hexButton = <ViewButton icon={Binary} label="Hex" active={raw} onClick={() => setRaw(!raw)} />;
   if (loaded.state === 'ready' && loaded.content.type === 'model' && !raw) {
     const { path, note } = loaded.content;
+    let sourceNote: string | null = null;
+    if (activeMember)
+      sourceNote = `Grouped model inside ${container ?? entry.name}. Materials and exports belong to this member.`;
+    else if (groupNames.length > 0)
+      sourceNote =
+        'Combined local origins; the legacy whole-group material table may show incorrect colours. Choose an individual model for its own materials and export.';
     return (
       <ModelView
         path={path}
-        title={note ? `${entry.name} · ${note}` : entry.name}
-        actions={member ? undefined : hexButton}
-        initialMaterials={initialMaterials}
-        allowModelImport={!member}
-        sourceNote={
-          member
-            ? `Grouped model inside ${container ?? 'its containing resource'}. Materials and exports belong to this member.`
-            : null
+        title={activeMember ?? (note ? `${entry.name} · ${note}` : (container ?? entry.name))}
+        actions={
+          <>
+            {groupNames.length > 0 && (
+              <select
+                aria-label="Model member"
+                title="Open one model with its own materials and texture exports"
+                value={activeMember ?? ''}
+                onChange={(event) => setSelection({ key: selectionKey, name: event.target.value })}
+                className="h-6 max-w-80 rounded-sm border border-input bg-background px-1 text-xs"
+              >
+                <option value="">All {groupNames.length} models</option>
+                {groupNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {!activeMember && hexButton}
+          </>
         }
+        initialMaterials={initialMaterials}
+        allowModelImport={groupReady && !activeMember && groupNames.length === 0}
+        sourceNote={sourceNote}
       />
     );
   }

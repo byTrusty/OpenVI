@@ -12,18 +12,22 @@
 </div>
 
 > [!NOTE]
-> The latest published installer is **0.31.2**. The `main` source is **0.32.8 development**;
+> The latest published installer is **0.31.2**. The `main` source is **0.32.9 development**;
 > no new release is being published yet. See the [development changelog](DEVELOPMENT_CHANGELOG.md)
 > for source changes. **You must supply your own game installation. Game files and example mods are not
 > included.** Texture replacement and a static GLB/glTF model replacement have been tested in-game;
 > the latest wall-streaming correction still needs a live retest. Add-on registration and distant LOD editing
 > remain unfinished.
 
-## In the development source: 0.32.8
+## In the development source: 0.32.9
 
+- **Verified metadata names:** recover embedded map names that agree with their own identifiers, with bounded
+  reads and automatic refresh of existing indexes. Missing original names stay unidentified.
+- **Grouped model selector:** choose an individual member of an SLOD/dictionary resource for its own preview,
+  materials and exports. The combined view still has a legacy material-table limitation and may show wrong colours.
 - **LODs beside Map and Interiors:** find named LOD members inside grouped resources and open their own materials.
 - **Static model replacements:** import an edited GLB or glTF/BIN against its original standalone model,
-  retaining existing textures, material bindings and collision. Imports remain in the reversible mods workspace.
+  retaining existing textures and collision. Compatible original materials can be reused within the same shader family. Imports remain in the reversible mods workspace.
 - **Safer Blender round trips:** preserve unchanged native surfaces/positions and original material-mask bytes
   where they can be matched, and maintain validated texture-streaming bounds for edited geometry.
 - **Session map camera:** returning to Map restores the current session's position and direction;

@@ -119,7 +119,7 @@ fn modified_secs(path: &Path) -> Result<(u64, u64)> {
 pub(crate) fn record(database: &Path, archive: &Path, relative: &str, scan: &ArchiveScan) -> Result<()> {
     let (size, mtime) = modified_secs(archive)?;
     let mut index = Index::open(database)?;
-    if !index.is_current(relative, size, mtime)? {
+    if !index.is_current(relative, size, mtime)? || !index.has_same_named_count(relative, scan)? {
         index.store(relative, size, mtime, scan)?;
     }
     Ok(())
@@ -191,7 +191,9 @@ fn index_all(
         let path = root.join(native(relative));
         let outcome = (|| -> Result<bool> {
             let (size, mtime) = modified_secs(&path)?;
-            if index.is_current(relative, size, mtime)? {
+            if index.is_current(relative, size, mtime)?
+                && openvi_formats::metadata_names::index_names_current(cache, relative, size, mtime)
+            {
                 return Ok(false);
             }
             let scanning = Arc::clone(&progress);

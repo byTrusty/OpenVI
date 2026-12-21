@@ -1,6 +1,6 @@
 [package]
 name = "openvi-index"
-version = "0.32.8"
+version = "0.32.9"
 description = "OpenVI's local index: the resources of every scanned archive, searchable by name"
 authors = ["Théo BIET"]
 license = "GPL-3.0-only"
