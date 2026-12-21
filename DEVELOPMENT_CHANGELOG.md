@@ -2,6 +2,9 @@
 
 Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history remains in [CHANGELOG.md](CHANGELOG.md).
 
+Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
+advance the patch number and are pushed to main; public releases and tags remain paused.
+
 ## 0.32.10 — Native normal-map preview convention (development)
 
 - Corrects tangent-space normal handedness in the viewer for SixNG-generated models carrying native shader
