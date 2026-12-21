@@ -30,7 +30,8 @@ advance the patch number and are pushed to main; public releases and tags remain
   compact-to-native shader mappings and preserving sibling roots. All 170 Rust, 62 frontend and 18 packaged-converter
   tests passed, along with strict clippy, frontend lint, types and formatting. The packaged converter also passed the
   changed warehouse LOD probe. Built and independently verified the signed private 0.32.14 installer.
-  Installation and edited-user-LOD in-game testing remain pending. No public release or tag.
+  Installed and reopened 0.32.14 locally; the application responds and its executable and converter match the build.
+  Edited-user-LOD in-game testing remains pending. No public release or tag.
 
 ## 0.32.13 — Reduce map conversion work and unblock visible fallbacks (development)
 
