@@ -1,3 +1,20 @@
 #!/bin/sh
-git diff --cached --name-only --diff-filter=ACMR -z | xargs -0 -r pnpm exec oxfmt --check --no-error-on-unmatched-pattern &&
-  git diff --cached --name-only --diff-filter=ACMR -z | xargs -0 -r pnpm exec oxlint --no-error-on-unmatched-pattern
+# README and other documentation edits do not need the frontend build tools.
+# Rust/native checks remain in pre-push and CI.
+set -- '*.ts' '*.tsx' '*.mts' '*.cts' '*.js' '*.jsx' '*.mjs' '*.cjs' \
+  '*.json' '*.jsonc' '*.css' '*.scss' '*.html' '*.vue' '*.svelte' '*.yaml' '*.yml'
+
+frontend_files=$(git diff --cached --name-only --diff-filter=ACMR -- "$@") || exit $?
+if [ -z "$frontend_files" ]; then
+  exit 0
+fi
+
+if ! command -v pnpm >/dev/null 2>&1; then
+  printf '%s\n' 'Frontend files are staged, but pnpm is unavailable. Install the developer build tools or expose pnpm to GitHub Desktop. Documentation-only commits do not require pnpm.' >&2
+  exit 1
+fi
+
+git diff --cached --name-only --diff-filter=ACMR -z -- "$@" |
+  xargs -0 -r pnpm exec oxfmt --check --no-error-on-unmatched-pattern &&
+  git diff --cached --name-only --diff-filter=ACMR -z -- "$@" |
+    xargs -0 -r pnpm exec oxlint --no-error-on-unmatched-pattern

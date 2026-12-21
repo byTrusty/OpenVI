@@ -21,7 +21,7 @@
 
 Download **OpenVI_0.31.2_x64-setup.exe** from [Releases](https://github.com/byTrusty/OpenVI/releases/tag/v0.31.2),
 install it and open your own game folder. **Running the installed app does not require Node.js, Python, Rust or a
-development server.** The interface and texture converter are bundled. Microsoft Edge WebView2 Runtime is required.
+development server.** The interface and texture converter are bundled.
 
 The tools listed under [Build from source](#build-from-source-developers-only) are for developers compiling OpenVI.
 
@@ -29,10 +29,10 @@ The tools listed under [Build from source](#build-from-source-developers-only) a
 
 | Feature                                 | What you can do                                                                                                                                                                         |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Edit Mode**                           | Click the shield button, read the warning and choose **Continue**. The toolbar button becomes **Mods**, which opens the manager.                                                        |
+| **Edit Mode**                           | Click the shield button, mimmicking IV's style, read the warning and choose **Continue**. The toolbar button becomes **Mods**, which opens the manager.                                                        |
 | **PNG / DDS importing**                 | Replace a texture from Materials using its original hash. Supported PNG imports match the original compression and regenerate mipmaps; DDS imports retain matching compressed mip data. |
 | **A separate mods workspace**           | Detect an existing compatible runtime, connect it to your game folder and keep imported files separate from the originals.                                                              |
-| **Tracked imports and revert controls** | See what OpenVI installed, then disable, enable or remove an import. Restart the game to test the result.                                                                               |
+| **Tracked imports and revert controls** | See what OpenVI installed, then disable, enable or remove an import with 1 simple click. Restart the game to test the result.                                                                               |
 | **Import beside Export**                | Open the replacement dialog directly from a model viewer. Model replacement currently accepts already game-ready native files; Blender GLB/glTF conversion is unfinished.               |
 | **Loader diagnostics**                  | Open the mods folder or VISE log from the manager, and refresh setup status with **Check**.                                                                                             |
 
@@ -106,7 +106,8 @@ keeping a non-loadable backup. One catalog tracks OpenVI imports; there is no JS
 - **Vehicle previews:** catalog selections resolve high-detail models in `levels.rpf` by name or hash, with a
   base-model fallback.
 - **Temporary map inspection:** press **T** for move, rotate, scale, hide and reset controls. Reopening the map
-  restores original placements; camera bookmarks do not save inspection edits.
+  restores original placements; camera bookmarks do not save inspection edits. This will be cleaned up to work
+  exactly like CodeWalker.
 - **Disposable previews:** previews are cleaned up when OpenVI closes, with recovery cleanup after a crash.
   Search indexes and catalogs remain available, and exports stay in the folder you choose.
 - **Standalone Windows app:** the frontend is included in the executable. Normal use needs no development server

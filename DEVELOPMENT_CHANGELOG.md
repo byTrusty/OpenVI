@@ -73,6 +73,8 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 
 - Reworked the GitHub README around the 0.31.2 interface and texture workflow: warning-first Edit Mode, Mods manager, tracked revert controls, texture-only export and log access. Uses an OpenVI file-explorer screenshot for the feature showcase and explicitly states that users supply their own game files; personal in-game edit imagery is excluded. Original gallery, credits and clean-room rules remain.
 
+- Fixed README-only commits failing in GitHub Desktop when pnpm is unavailable. The commit hook now runs frontend formatting/lint only for supported frontend/configuration files; source push checks remain in place.
+
 ## Texture exports
 
 - Corrected DDS header pitch, source-buffer bounds checks and missing-mip reporting.
