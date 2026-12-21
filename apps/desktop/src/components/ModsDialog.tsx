@@ -101,20 +101,22 @@ export function ModsDialog({
   }
   async function importAsset() {
     const source = await open({
-      title: model ? `Import replacement for ${model}` : 'Import native asset or VISE Luau script',
+      title: model ? `Import replacement for ${model}` : 'Import native asset',
       filters: [
         {
           name: 'Native assets and scripts',
           extensions: model
             ? ['glb', 'gltf', 'zdr', 'zft', 'ztd', 'zdd', 'zbn', 'zmap', 'ztyp', 'zmt']
-            : ['zdr', 'zft', 'ztd', 'zdd', 'zbn', 'zmap', 'ztyp', 'zmt', 'luau'],
+            : ['zdr', 'zft', 'ztd', 'zdd', 'zbn', 'zmap', 'ztyp', 'zmt'],
         },
       ],
     });
     if (typeof source !== 'string') return;
     await run(
       () => invoke('mod_import', { game, runner, source, target: model || null }),
-      'Imported. Restart the game to test native assets. VISE may reload Luau scripts live.',
+      model
+        ? 'Replacement installed in Mods. Restart the game to test it. Disable or remove this asset below to restore the original.'
+        : 'Imported. Restart the game to test native assets. VISE may reload Luau scripts live.',
     );
   }
   async function importTexture() {
@@ -229,12 +231,12 @@ export function ModsDialog({
               <section className="space-y-2 rounded-sm border border-border p-3">
                 <h3 className="font-title text-sm">Replace {model}</h3>
                 <p>
-                  The viewer supplied this asset name. A game-ready native replacement is copied under its original name
-                  in mods; your source file stays unchanged.
+                  The viewer supplied this asset name. GLB/glTF geometry is rebuilt using the original static model as
+                  its template, checked, and installed under its original name in Mods. Your source stays unchanged.
                 </p>
-                <p className="text-warning">
-                  Blender GLB/glTF round-trip conversion is not implemented yet. Selecting one will report that
-                  limitation without installing it.
+                <p className="text-muted-foreground">
+                  Retain the exported geometry and shader names. Original materials and collision stay in use. Edited
+                  PNG/DDS images are imported separately from Materials.
                 </p>
                 <button type="button" className={button} onClick={() => setModel('')}>
                   Clear model target
@@ -301,8 +303,10 @@ export function ModsDialog({
             <section className="space-y-2">
               <h3 className="font-title text-sm">Native assets and scripts</h3>
               <p className="text-muted-foreground">
-                Import game-ready RSC8 files or trusted .luau scripts. GLB/OBJ conversion, native dictionary editing and
-                dependency validation are not implemented. Add-on models need their matching archetypes and textures.
+                Replace a standalone static model from GLB/glTF exported with its original geometry and shader names.
+                Native materials and collision are retained; import edited images separately in Materials. Rigged
+                models, grouped rebuilding and GLB add-on registration are not supported yet. Game-ready RSC8 assets and
+                trusted .luau scripts can also be imported.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -311,12 +315,13 @@ export function ModsDialog({
                   disabled={busy || !editMode || !environment.ready}
                   onClick={() => void importAsset()}
                 >
-                  <Upload className="size-3.5" /> {model ? `Import replacement for ${model}` : 'Import asset / script'}
+                  <Upload className="size-3.5" /> {model ? `Import replacement for ${model}` : 'Import asset'}
                 </button>
                 <button
                   type="button"
                   className={button}
-                  disabled={busy || !editMode || !environment.ready}
+                  disabled
+                  title="Scripting is unavailable while the quarantined third-party Lua plugin is reviewed"
                   onClick={() =>
                     void run(
                       () => invoke('mod_smoke_test', { game, runner }),
@@ -324,7 +329,7 @@ export function ModsDialog({
                     )
                   }
                 >
-                  Add script loading test
+                  Script support unavailable
                 </button>
                 <button
                   type="button"
@@ -377,7 +382,11 @@ export function ModsDialog({
                     type="button"
                     className={button}
                     disabled={busy || !editMode}
-                    onClick={() => void run(() => invoke('mod_change', { game, runner, id: entry.id, remove: false }))}
+                    onClick={() =>
+                      void run(() =>
+                        invoke('mod_change', { game, runner, id: entry.id, remove: false, enabled: !entry.enabled }),
+                      )
+                    }
                   >
                     {entry.enabled ? 'Disable' : 'Enable'}
                   </button>

@@ -21,7 +21,8 @@ const formats: { id: BatchFormat; label: string; hint: string }[] = [
 /** Exports every resource listed (or one type of them) into a folder, in one form. */
 export function ExportDialog({ root, entries, onClose }: { root: string; entries: Entry[]; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const resources = entries.filter((entry) => entry.kind === 'resource');
+  const resources = entries.filter((entry) => entry.kind === 'resource' && !entry.modelMember);
+  const grouped = entries.filter((entry) => entry.modelMember).length;
   const types = [...new Set(resources.map(typeLabel))].sort();
   const [type, setType] = useState('all');
   const [format, setFormat] = useState<BatchFormat>('raw');
@@ -111,6 +112,12 @@ export function ExportDialog({ root, entries, onClose }: { root: string; entries
             ))}
           </div>
         </fieldset>
+        {grouped > 0 && (
+          <p className="text-muted-foreground">
+            {grouped} grouped models are excluded from raw resource batch export. Open each model for its GLB and
+            material texture exports.
+          </p>
+        )}
         {format === 'glb' && chosen.length > 50 && (
           <p className="text-warning">
             {chosen.length.toLocaleString('en-US')} models at about a second each, more with many textures: this can

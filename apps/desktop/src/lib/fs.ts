@@ -5,6 +5,10 @@ export type EntryKind = 'folder' | 'archive' | 'file' | 'resource';
 
 export type Entry = {
   name: string;
+  /** A named member has a unique UI key and a separate physical container reference. */
+  modelMember?: string;
+  modelContainer?: string;
+  resourcePath?: string;
   /** Unique in a listing. For a resource: the archive path, `#`, its offset in hex. */
   path: string;
   kind: EntryKind;

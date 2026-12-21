@@ -31,7 +31,7 @@ export function entryMenu(
     const offset = formatOffset(entry.offset);
     items.push({ label: 'Copy offset', hint: offset, run: () => void copyText(offset) });
   }
-  items.push({ label: 'Copy path', run: () => void copyText(entry.path) }, { separator: 'copy' });
+  items.push({ label: 'Copy path', run: () => void copyText(entry.resourcePath ?? entry.path) }, { separator: 'copy' });
   if (entry.kind === 'resource' && named) {
     items.push({ label: 'Search this name everywhere', run: () => search(entry.name) });
   }

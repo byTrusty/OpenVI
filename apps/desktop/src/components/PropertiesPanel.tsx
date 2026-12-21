@@ -1,3 +1,4 @@
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 
 import { type Outcome, runExport } from '../lib/actions';
@@ -6,7 +7,8 @@ import { saveResource, saveTexture } from '../lib/export';
 import { formatOffset, formatSize, typeLabel } from '../lib/format';
 import type { Entry } from '../lib/fs';
 import { archiveOf } from '../lib/index';
-import { modelPreview } from '../lib/model';
+import { uniqueMaterialTextures } from '../lib/materialTextures';
+import { modelPreview, modelMaterials } from '../lib/model';
 import { MOVIE_TYPE } from '../lib/movies';
 import { metadataPreview, resourceInfo, textPreview, texturePreview } from '../lib/resource';
 import { SavedNote } from './copy';
@@ -46,7 +48,7 @@ export function PropertiesPanel({
 }: {
   root: string;
   entry: Entry;
-  onOpen: (entry: Entry) => void;
+  onOpen: (entry: Entry, materials?: boolean) => void;
 }) {
   const open = entry.kind === 'folder' || entry.kind === 'archive' || isViewable(entry) ? () => onOpen(entry) : null;
   const movie = entry.typeName === MOVIE_TYPE || (entry.kind === 'file' && /\.(bk2|bik)$/i.test(entry.name));
@@ -65,7 +67,7 @@ export function PropertiesPanel({
       )}
       {movie && <MoviePreview key={entry.path} root={root} entry={entry} />}
       {!movie && entry.kind === 'file' && <FilePreview root={root} entry={entry} />}
-      {!movie && entry.kind === 'resource' && <ResourcePreview root={root} entry={entry} />}
+      {!movie && entry.kind === 'resource' && <ResourcePreview root={root} entry={entry} onOpen={onOpen} />}
     </PreviewPane>
   );
 }
@@ -99,15 +101,36 @@ function FilePreview({ root, entry }: { root: string; entry: Entry }) {
   );
 }
 
-function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
+function ResourcePreview({
+  root,
+  entry,
+  onOpen,
+}: {
+  root: string;
+  entry: Entry;
+  onOpen: (entry: Entry, materials?: boolean) => void;
+}) {
   const type = entry.typeName ?? '';
+  const source = entry.resourcePath ?? entry.path;
   // Loading inflates the whole resource (models run to tens of MB): useSettled waits for the selection to settle.
-  const details = useSettled(entry.path, () => resourceInfo(root, entry.path), 150);
+  const details = useSettled(entry.path, () => resourceInfo(root, source), 150);
   const readable = TEXT_TYPES.has(type) || METADATA_TYPES.has(type);
-  const readText = () => (TEXT_TYPES.has(type) ? textPreview(root, entry.path) : metadataPreview(root, entry.path));
+  const readText = () => (TEXT_TYPES.has(type) ? textPreview(root, source) : metadataPreview(root, source));
   const text = useSettled(entry.path, readable ? readText : null);
-  const model = useSettled(entry.path, MODEL_TYPES.has(type) ? () => modelPreview(root, entry.path) : null, 400);
-  const png = useSettled(entry.path, type === 'PNG Image' ? () => resourceImage(root, entry.path) : null);
+  const model = useSettled(
+    entry.path,
+    MODEL_TYPES.has(type) ? () => modelPreview(root, source, entry.modelMember) : null,
+    400,
+  );
+  const materials = useSettled(
+    model.state === 'ready' ? model.value : entry.path,
+    model.state === 'ready' ? () => modelMaterials(model.value) : null,
+    0,
+  );
+  const images = materials.state === 'ready' ? uniqueMaterialTextures(materials.value) : [];
+  const references =
+    materials.state === 'ready' ? materials.value.reduce((sum, item) => sum + item.textures.length, 0) : 0;
+  const png = useSettled(entry.path, type === 'PNG Image' ? () => resourceImage(root, source) : null);
   useObjectUrl(png.state === 'ready' ? png.value : null);
 
   const [texture, setTexture] = useState(0);
@@ -120,7 +143,7 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
   const shown = textures[texture];
   const thumb = useSettled(
     `${entry.path}:${shown?.index ?? -1}`,
-    shown ? () => texturePreview(root, entry.path, shown.index) : null,
+    shown ? () => texturePreview(root, source, shown.index) : null,
     0,
   );
   useObjectUrl(thumb.state === 'ready' ? thumb.value : null);
@@ -175,22 +198,68 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
         {details.state === 'failed' && <p className="mt-2 text-destructive">{details.error}</p>}
         <div className="mt-2 flex items-center gap-2">
           <PanelButton
-            label="Save raw…"
-            onClick={() =>
-              run(() => saveResource(root, entry.path, info ? `${entry.name}.${info.extension}` : entry.name))
-            }
+            label={entry.modelMember ? 'Save containing resource…' : 'Save raw…'}
+            onClick={() => run(() => saveResource(root, source, info ? `${entry.name}.${info.extension}` : entry.name))}
           />
           {shown && (
             <PanelButton
               label="Save texture…"
-              onClick={() => run(() => saveTexture(root, entry.path, shown.index, shown.name))}
+              onClick={() => run(() => saveTexture(root, source, shown.index, shown.name))}
             />
           )}
         </div>
         <SavedNote outcome={saved} className="mt-2 text-muted-foreground" />
       </PreviewSection>
+      {MODEL_TYPES.has(type) && (
+        <PreviewSection
+          title={materials.state === 'ready' ? `Material textures (${images.length} unique)` : 'Material textures'}
+        >
+          <p className="mb-2 text-muted-foreground">
+            The selected model's embedded and externally referenced images. Other LOD models have their own materials.
+          </p>
+          {materials.state === 'ready' && (
+            <p className="mb-2 text-muted-foreground">
+              {references} shader references · {images.filter((image) => !image.file).length} unavailable images
+            </p>
+          )}
+          {(model.state === 'loading' || materials.state === 'loading') && (
+            <p className="text-muted-foreground">Resolving material textures…</p>
+          )}
+          {materials.state === 'failed' && <p className="text-destructive">{materials.error}</p>}
+          <PanelButton label="Open all materials" onClick={() => onOpen(entry, true)} />
+          <ul className="mt-2 max-h-72 space-y-2 overflow-auto">
+            {images.map((image) => (
+              <li key={image.key} className="flex items-center gap-2">
+                <span className="checkerboard grid size-10 shrink-0 place-items-center overflow-hidden rounded-sm border border-border">
+                  {image.file && (
+                    <img
+                      loading="lazy"
+                      src={convertFileSrc(image.file)}
+                      alt=""
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  )}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate font-mono select-text">{image.textureHash ?? image.slot}</span>
+                  <span className="block truncate text-muted-foreground">
+                    {image.width && image.height ? `${image.width}×${image.height} · ` : ''}
+                    {image.format ?? image.status}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </PreviewSection>
+      )}
       {textures.length > 0 && (
-        <PreviewSection title={`Textures (${textures.length})`}>
+        <PreviewSection title={`${MODEL_TYPES.has(type) ? 'Embedded textures' : 'Textures'} (${textures.length})`}>
+          {MODEL_TYPES.has(type) && (
+            <p className="mb-2 text-muted-foreground">
+              Stored inside this {entry.modelMember ? 'containing resource' : 'resource'}; not the complete material
+              texture list.
+            </p>
+          )}
           <div className="checkerboard grid aspect-square place-items-center overflow-hidden rounded-sm border border-border">
             {thumb.state === 'ready' && (
               <img src={thumb.value} alt={shown?.name ?? ''} className="max-h-full max-w-full object-contain" />

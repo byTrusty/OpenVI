@@ -51,6 +51,40 @@ fn main() -> Result<()> {
                 }))?
             );
         }
+        Some("model-template") if args.len() == 6 => {
+            let game = Path::new(&args[2]);
+            let index_dir = Path::new(&args[3]);
+            let found = model::find_model(index_dir, &args[4])?.context("Original model not found")?;
+            anyhow::ensure!(found.member.is_none(), "Select a standalone model");
+            let directory = Path::new(&args[5]);
+            std::fs::create_dir_all(directory)?;
+            openvi_formats::model_import::prepare(
+                &game.join("levels.rpf"),
+                index_dir,
+                "levels.rpf",
+                found.offset,
+                &args[4],
+                directory,
+            )?;
+            println!("Template prepared");
+        }
+        Some("model-validate") if args.len() == 4 => {
+            let (vertices, triangles) =
+                openvi_formats::model_import::validate(Path::new(&args[2]), Path::new(&args[3]))?;
+            println!("Verified {vertices} vertices and {triangles} triangles");
+        }
+        Some("named-model") if args.len() == 5 => {
+            let game = Path::new(&args[2]);
+            let work = Path::new(&args[3]);
+            let found = model::find_model(&work.join("index"), &args[4])?.context("Model name not found")?;
+            let glb = model::model_member_glb(game, work, "levels.rpf", found.offset, found.member.as_deref())?;
+            println!(
+                "{}",
+                serde_json::to_string(
+                    &serde_json::json!({"model": found, "glb": glb, "materials": model::material_report(&glb)?})
+                )?
+            );
+        }
         Some("vehicle") if args.len() == 5 => {
             let output = model::vehicle_model_glb(Path::new(&args[2]), Path::new(&args[3]), &args[4])?;
             println!("{}", output.display());

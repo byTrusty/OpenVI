@@ -35,11 +35,11 @@ export function isViewable(entry: Entry): boolean {
   return entry.kind === 'file' || entry.kind === 'resource';
 }
 
-async function load(root: string, entry: Entry): Promise<Content> {
+async function load(root: string, entry: Entry, member?: string): Promise<Content> {
   if (entry.kind === 'resource') {
     if (entry.typeName === 'PNG Image') return { type: 'image', url: await resourceImage(root, entry.path) };
     const type = entry.typeName ?? '';
-    if (MODEL_TYPES.has(type)) return { type: 'model', path: await modelPreview(root, entry.path), note: null };
+    if (MODEL_TYPES.has(type)) return { type: 'model', path: await modelPreview(root, entry.path, member), note: null };
     if (type === 'Texture Dictionary') return { type: 'textures' };
     if (METADATA_TYPES.has(type)) return { type: 'text', ...(await metadataPreview(root, entry.path)) };
     if (type === OBJECT_TYPE) {
@@ -57,7 +57,19 @@ async function load(root: string, entry: Entry): Promise<Content> {
 }
 
 /** A file or a resource opened in place of the list: text in Monaco, images on a checkerboard, models in 3D. */
-export function DocumentView({ root, entry }: { root: string; entry: Entry }) {
+export function DocumentView({
+  root,
+  entry,
+  member,
+  container,
+  initialMaterials = false,
+}: {
+  root: string;
+  entry: Entry;
+  member?: string;
+  container?: string;
+  initialMaterials?: boolean;
+}) {
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const [wrap, setWrap] = useState(false);
   const [pretty, setPretty] = useState(false);
@@ -73,7 +85,7 @@ export function DocumentView({ root, entry }: { root: string; entry: Entry }) {
     setPretty(false);
     setRaw(false);
     setPrettifyError(null);
-    load(root, entry).then(
+    load(root, entry, member).then(
       (content) => {
         if (content.type === 'image') url = content.url;
         if (current) setLoaded({ state: 'ready', content });
@@ -85,7 +97,7 @@ export function DocumentView({ root, entry }: { root: string; entry: Entry }) {
       current = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [root, entry.path]);
+  }, [root, entry.path, member]);
 
   const text = loaded.state === 'ready' && loaded.content.type === 'text' ? loaded.content : null;
   const language = useMemo(() => (text ? languageOf(entry.name, text.text) : 'plaintext'), [text, entry.name]);
@@ -101,7 +113,20 @@ export function DocumentView({ root, entry }: { root: string; entry: Entry }) {
   const hexButton = <ViewButton icon={Binary} label="Hex" active={raw} onClick={() => setRaw(!raw)} />;
   if (loaded.state === 'ready' && loaded.content.type === 'model' && !raw) {
     const { path, note } = loaded.content;
-    return <ModelView path={path} title={note ? `${entry.name} · ${note}` : entry.name} actions={hexButton} />;
+    return (
+      <ModelView
+        path={path}
+        title={note ? `${entry.name} · ${note}` : entry.name}
+        actions={member ? undefined : hexButton}
+        initialMaterials={initialMaterials}
+        allowModelImport={!member}
+        sourceNote={
+          member
+            ? `Grouped model inside ${container ?? 'its containing resource'}. Materials and exports belong to this member.`
+            : null
+        }
+      />
+    );
   }
   if (loaded.state === 'ready' && loaded.content.type === 'textures' && !raw) {
     return <TextureView root={root} entry={entry} actions={hexButton} />;

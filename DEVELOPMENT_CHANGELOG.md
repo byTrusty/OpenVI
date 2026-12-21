@@ -2,6 +2,116 @@
 
 Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history remains in [CHANGELOG.md](CHANGELOG.md).
 
+## 0.32.8 — Native model round-trip fixes (source update, no public release)
+
+- Moved LODs between Map and Interiors in the toolbar's map-related group.
+- Includes the LOD browsing, session camera, native model importer and streaming-only manager work
+  recorded below, plus the warehouse geometry/material-mask/streaming-bound corrections.
+- Future substantial development updates advance the version and are pushed to main; new public
+  releases remain paused at the user's request. This update uses the user's tracked version 0.32.8.
+- Validation: 161 Rust tests, 16 packaged converter tests and strict clippy passed. The packaged
+  GLB and external glTF paths produced byte-identical warehouse output, independently verified
+  for 96,278 native vertices, 86,887 triangles, UVs, masks and unchanged native buffers.
+- All 47 frontend tests, lint, type checks and formatting passed. Built and independently verified
+  the signed 0.32.8 installer, installed it locally and updated the tracked warehouse mod. Both the
+  corrected model and unchanged banner remain enabled; the scripting plugin remains excluded.
+- The model has previously loaded in-game; the new close-range wall correction needs a live retest.
+  The distant LOD and the user's letter-side UV mapping remain separate edits.
+
+## 0.32.0 — LOD browsing and preview improvements (local development)
+
+- Added LODs after Mining. Lists recovered LOD/SLOD model names, including members inside grouped resources;
+  filters without extracting models, and opens a selected member with its own Materials and texture exports.
+- Base-name Search all results also include named members recovered from every indexed model archive, with separate references to their real containing resources. Exact LOD-name searches route to LODs. Map Find its model resolves known grouped members rather than searching
+  only parent resource names. Member previews use the existing validated selection path; native group rebuilding
+  is still unfinished, so native replacement controls are not offered for grouped members.
+- Explorer's sidebar now shows deduplicated material textures, including external references, separately from
+  embedded textures. Open all materials opens the full model's Materials panel directly.
+- Restores map camera position, altitude and view direction when returning during the current app session.
+  Automatic camera state stays in memory; closing OpenVI clears it. Inspection object changes still reset.
+- Removed the 512 MiB temporary-preview cutoff. Session cleanup and crash recovery remain in place.
+- Local warehouse check: resolved ky_41_warehouse_lod from a grouped resource and exported its own seven-material
+  preview. Its separate 512x1024 diffuse atlas uses key b1441cd9f74a904d and contains the original sign artwork.
+  This atlas is absent from the high-detail warehouse's 41-material report; it needs a separate texture edit.
+
+- Validation: 156 Rust tests and 47 frontend tests passed, with strict clippy, lint, types and formatting.
+  Built and independently verified the signed Windows installer, then installed 0.32.0 locally. GUI checks
+  confirmed the version, 18 base-name warehouse search results including seven recovered grouped members,
+  the LOD's separate Materials panel, and map direction/coordinates retained after switching tabs.
+- Next native model-import work covers both replacements and add-ons. Replacements use an original resource
+  as a template and retain existing identities, definitions, handling and compatible rigs/collision;
+  rebuild or replace collision/rig data only when edited geometry requires it. Add-ons additionally need
+  their own registration and definitions. The static replacement implementation below is the first stage.
+
+### Streaming and manager regression fixes (local development)
+
+- Live test rejected the warehouse replacement at registration with an invalid streaming index and left the
+  warehouse showing its distant model. Offline geometry checks had not validated the native resource version.
+  Corrected the static drawable header from 0x41 to the 0xB1 contract in the pinned VISE 1.0.2.1 prop writer
+  (default drawable flags 0x00005DAB / 0x00011D71). Old headers are rejected during conversion and activation.
+- Microsoft Defender quarantined the bundled vise-luau.asi as Trojan:Script/Wacatac.B!ml. Its classification has
+  not been independently resolved. It is excluded from this build; it is not restored or allowlisted.
+  Streaming/texture setup no longer depends on Lua. Script imports are suspended pending review.
+  The existing runtime Lua copy is parked with a non-loadable suffix while the game is closed.
+- Missing or unreadable bundled components now lock new imports but leave tracked revert controls available.
+  Disable/Enable requests carry an explicit target state, so a stale dialog cannot turn a failed disable retry
+  into an enable. Synthetic regressions cover missing components, absent Lua and repeated Disable requests.
+- The corrected warehouse was regenerated from the user's GLB and independently checked, installed and enabled
+  at the user's request alongside the banner texture. Verified the repaired Mods dialog and runtime-readiness status show
+  both entries enabled, with scripting unavailable. The flagged plugin remains quarantined; its runtime copy
+  has a non-loadable suffix. Streaming-only packaging removes stale generated Lua copies as well.
+- Validation: 161 Rust tests and 12 packaged converter tests passed, plus strict clippy, frontend lint/types
+  and formatting. Independently verified the new installer signature before installation. The corrected
+  model still requires a new live test; offline checks alone do not establish game compatibility.
+
+### Warehouse round-trip corrections (local development)
+
+- User's live test and runtime log confirmed that the corrected 0xB1 resource loads the Trusty's roof
+  replacement alongside the banner override. Close-range wall colour/detail switching and new-letter
+  side UV stretching were reported separately from the still-unmodified distant LOD.
+- Recognizes unchanged exported surfaces despite Blender vertex splits/reordering, and retains their
+  native buffers rather than re-encoding them. Retains the unknown geometry word at +0x30 instead of
+  replacing it with an unvalidated FNV value. No shader/texture reference or dictionary changes.
+- Reverses SixNG preview-position conversion only for unambiguously unchanged exported coordinates.
+  Where only vertex order/splitting changed, retains the original quantizer and packed position values.
+  Deliberately moved/new vertices retain the supplied positions.
+- Recognizes measured Blender BYTE_COLOR sRGB8 / linear UNORM16 round trips against original material
+  masks, restoring unambiguous original bytes. Naive rounding can otherwise change palette bytes
+  (117 to 116, 243 to 244). Custom raw attributes and edited values remain authoritative.
+- Repairs version-3 texture-streaming bounds only for changed geometry envelopes, using the validated
+  enclosing-box layout. Preserves unaffected bounds and original texture-density values; the reference's
+  density re-derivation rule does not validate for this resource, so no density formula is guessed.
+- Independent native read-back now checks exported UVs and material-mask bytes as well as positions,
+  triangles, material bindings and preserved buffers. Synthetic tests cover colour recovery, split/reordered
+  vertices, changed UVs/masks/winding, original buffer retention and streaming-table compaction/refusals.
+- Warehouse check: all 37 untouched sections retain exact original native position sets; only roof sections
+  17, 18, 29 and 32 change streaming bounds. All four edited sections' UVs match the user's GLB exactly
+  (maximum error zero), pointing to the Blender-side UV mapping for the new letters' stretched sides.
+  Result: 96,278 native vertices, 86,887 triangles, 7,536,656 bytes; 15 complete native meshes preserved.
+  Original archive files, the user's Blender sources and banner texture are unchanged.
+- Live wall-flashing resolution still requires a new game test. The distant warehouse LOD is not modified.
+  Included in source version 0.32.8; no new public release.
+
+### Static model replacements (local development)
+
+- Import now converts GLB or external glTF/BIN geometry into a stored native ZDR using the original standalone
+  static drawable as a template. Retains original names, model grouping, shader bindings, texture references
+  and collision. Geometry and shader names from the export are required; rigged/grouped rebuilding and new
+  GLB add-on registration remain unfinished. Edited images use the existing Materials texture importer.
+- Rebuilds quantized positions, triangle meshlets, normal/tangent frames, UVs, raw vertex masks, declarations
+  and bounds. Preserves unexported varying attributes only where original vertices match locally;
+  unsupported edits stop before installation. Covers the single-geometry bounds case with a regression test.
+- Every converted vertex and triangle is independently decoded and compared before the reversible Mods installer
+  accepts the result. Temporary templates and check files are removed after success or failure. Generated native
+  assets use mods/stream/openvi and the existing disable, enable and remove controls.
+- The warehouse GLB and external glTF produced byte-identical native output: 41 meshes, 96,355 vertices,
+  86,887 triangles and 7,667,728 bytes. Shader bindings and embedded-part ownership passed independent checks.
+- Validation: 158 Rust tests, 47 frontend tests and 11 packaged converter tests passed; strict clippy, frontend
+  lint/types and formatting passed. Built, independently signature-checked and installed the private 0.32.0 update.
+  Imported the user's GLB through the viewer, tested disable and enable, verified the installed bytes, and confirmed
+  temporary staging cleanup. The existing texture override remains enabled. Live in-game geometry loading has
+  not yet been confirmed. Nothing was pushed or published; public 0.31.2 remains unchanged.
+
 ## 0.31.2 — Edit Mode and VISE-backed imports
 
 - Added a shield-style Edit Mode button in the toolbar and Import replacement in Materials, prefilled with the original texture key.

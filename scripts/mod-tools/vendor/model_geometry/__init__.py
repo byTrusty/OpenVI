@@ -1,0 +1,1 @@
+"""Reviewed native geometry encoders; see PROVENANCE.txt."""

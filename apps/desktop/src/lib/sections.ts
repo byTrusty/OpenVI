@@ -50,6 +50,12 @@ export const sectionGroups: { id: Section; label: string; hint: string; filter: 
       hint: 'Everything the map places, from above and in 3D',
       filter: 'Light up a model on the map',
     },
+    {
+      id: 'lods',
+      label: 'LODs',
+      hint: 'Distant models and named members inside grouped resources',
+      filter: 'Search LOD model names',
+    },
     { id: 'interiors', label: 'Interiors', hint: 'Insides of buildings', filter: 'Filter interiors' },
   ],
   [

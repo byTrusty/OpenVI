@@ -38,6 +38,7 @@ export function extensionOf(name: string): string | null {
 
 /** Explorer "Type" column, also used to group the list. */
 export function typeLabel(entry: Entry): string {
+  if (entry.modelMember) return /_s?lod/i.test(entry.name) ? 'LOD model (grouped)' : 'Grouped model';
   if (entry.typeName) return entry.typeName;
   if (entry.kind === 'folder') return 'Folder';
   const extension = extensionOf(entry.name);

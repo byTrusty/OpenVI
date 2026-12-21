@@ -1,0 +1,6 @@
+Native geometry encoders from Vehicle Forge by zexrox, GPL-3.0-only.
+https://github.com/zexrox/vehicle-forge/tree/b015025e9e1057bbddd3b37552f83a1c23412faa/compiler
+meshlet_buffer.py, position_buffer.py, vertex_attributes.py and surface_frame.py are unmodified.
+meshlet_buffer.py adapts OpenRage under MIT; its notice is retained in OpenRage-LICENSE.txt.
+The other modules use the repository GPL-3.0-only LICENSE (OpenVI uses the same license).
+No archive cryptography, executable processing, native catalogs or game data are included.

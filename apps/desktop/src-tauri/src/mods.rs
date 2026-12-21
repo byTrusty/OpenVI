@@ -268,7 +268,6 @@ const FILES: &[&str] = &[
     "vise_core.dll",
     "profiles/1.0.2.1.json",
     "profiles/natives.1.0.2.1.json",
-    "plugins/vise-luau.asi",
     "plugins/vise-vfs.asi",
     "plugins/vise-textures.asi",
     "licenses/VISE.txt",
@@ -280,10 +279,6 @@ fn runtime_files(bundle: &Path, l: &Layout) -> Result<Vec<(PathBuf, PathBuf)>> {
         .iter()
         .map(|name| {
             let source = bundle.join("vise").join(name);
-            ensure!(
-                source.is_file(),
-                "Mod tools are missing from this build. Rebuild with scripts/prepare-mod-tools.ps1"
-            );
             let dest = if let Some(name) = name.strip_prefix("plugins/") {
                 child(&l.plugins, Path::new(name))?
             } else {
@@ -354,10 +349,18 @@ fn inspect(game: &Path, runner: &Path, bundle: &Path) -> Result<Environment> {
     let mut conflicts = Vec::new();
     let mut pending = Vec::new();
     for (source, dest) in runtime_files(bundle, &l)? {
-        if !dest.exists() {
+        if !source.is_file() {
+            pending.push(format!("{}: bundled runtime file unavailable (possibly quarantined). Imports are locked; revert controls remain available.", source.display()));
+        } else if !dest.exists() {
             pending.push(dest.display().to_string());
-        } else if read_small(&source, 8 << 20)? != read_small(&dest, 8 << 20)? {
-            if known_texture_upgrade(bundle, &l, &dest)? {
+        } else if match (read_small(&source, 8 << 20), read_small(&dest, 8 << 20)) {
+            (Ok(a), Ok(b)) => a != b,
+            (Err(error), _) | (_, Err(error)) => {
+                pending.push(format!("Runtime verification unavailable for {}: {error}. Imports are locked; revert controls remain available.", dest.display()));
+                continue;
+            }
+        } {
+            if known_texture_upgrade(bundle, &l, &dest).unwrap_or(false) {
                 pending.push(format!(
                     "{}: update known VISE texture plugin (original retained)",
                     dest.display()
@@ -539,6 +542,17 @@ fn validate_asset(source: &Path) -> Result<()> {
         version & 0xff00 == 0x1f00 && version & 0xff == ((sys & 15) << 4 | (gfx & 15)),
         "Unsupported RSC8 header version"
     );
+    let filename = source.file_name().context("No native filename")?.to_string_lossy();
+    let filename = filename.strip_suffix(".openvi-disabled").unwrap_or(&filename);
+    if Path::new(filename)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zdr"))
+    {
+        ensure!(
+            version & 0xff == 0xb1,
+            "Drawable resource version must be 0xB1 for the supported GTA VI build; this replacement was not enabled"
+        );
+    }
     let expected = 16 + u64::from(sys & 0x7fff_fff0) + u64::from(gfx & 0xffff_fff0);
     ensure!(
         expected > 16 && fs::metadata(source)?.len() == expected,
@@ -637,17 +651,7 @@ fn import_file_named(
             "Native RSC8 asset; restart the game after changes".to_owned(),
         )
     } else if source.extension().is_some_and(|e| e.eq_ignore_ascii_case("luau")) {
-        ensure!(size <= 256 << 10, "Luau scripts must be at most 256 KiB");
-        let bytes = read_small(source, 256 << 10)?;
-        ensure!(
-            !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok(),
-            "Script must be UTF-8 text"
-        );
-        (
-            "script",
-            l.scripts.join(format!("openvi_{name}")),
-            "VISE Luau script; enabled scripts run in game".to_owned(),
-        )
+        bail!("Script imports are temporarily unavailable while the quarantined third-party Lua plugin is reviewed");
     } else {
         bail!(
             "Choose a native RSC8 asset or .luau script. Use Import texture for PNG/DDS; GLB/OBJ native conversion is not implemented."
@@ -677,6 +681,80 @@ fn import_file_named(
         return Err(error);
     }
     inspect(game, runner, bundle)
+}
+
+/// Rebuild one exported static drawable, then use the existing reversible asset installer.
+fn import_model(
+    game: &Path,
+    runner: &Path,
+    source: &Path,
+    target: &str,
+    work: &Path,
+    bundle: &Path,
+) -> Result<Environment> {
+    ensure!(
+        safe_name(target) && target.is_ascii() && !target.contains('.'),
+        "Choose an original model to replace"
+    );
+    plain_path(source)?;
+    ensure!(inspect(game, runner, bundle)?.ready, "Set up the mod runtime first");
+    let found = openvi_formats::model::find_model(&work.join("index"), target)?
+        .context("Original model not found in the scanned levels archive")?;
+    ensure!(found.member.is_none(), "Grouped model rebuilding is not supported yet");
+    let archive = crate::fs::locate(game, &game.join("levels.rpf"))?.path;
+    let staging_root = work.join("model-import");
+    plain_path(&staging_root)?;
+    fs::create_dir_all(&staging_root)?;
+    let stage = staging_root.join(stamp());
+    fs::create_dir(&stage)?;
+    struct Stage(PathBuf);
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            // This unique staging directory was created above, inside the owned preview session.
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let scratch = Stage(stage);
+    openvi_formats::model_import::prepare(
+        &archive,
+        &work.join("index"),
+        "levels.rpf",
+        found.offset,
+        target,
+        &scratch.0,
+    )?;
+    let tool = bundle.join("texture-tool").join("openvi-texture-tool.exe");
+    ensure!(
+        tool.is_file(),
+        "Bundled model converter is missing; rebuild the mod tools"
+    );
+    let output = scratch.0.join(format!("{target}.zdr"));
+    let mut command = std::process::Command::new(tool);
+    command
+        .arg("--model")
+        .arg("--input")
+        .arg(source)
+        .arg("--template")
+        .arg(scratch.0.join("template.rsc8"))
+        .arg("--metadata")
+        .arg(scratch.0.join("template.json"))
+        .arg("--output")
+        .arg(&output);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let result = command.output().context("Running the bundled model converter")?;
+    ensure!(
+        result.status.success(),
+        "Model conversion failed: {}",
+        String::from_utf8_lossy(&result.stderr).trim()
+    );
+    let _ = openvi_formats::model_import::validate(&scratch.0, &output)?;
+    // Do not install if the user started the game while conversion was running.
+    game_closed()?;
+    import_file_named(game, runner, &output, Some(target), bundle)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -819,7 +897,19 @@ fn import_texture(
     inspect(game, runner, bundle)
 }
 
+#[cfg(test)]
 fn change(game: &Path, runner: &Path, id: &str, remove: bool, bundle: &Path) -> Result<Environment> {
+    change_to(game, runner, id, remove, None, bundle)
+}
+
+fn change_to(
+    game: &Path,
+    runner: &Path,
+    id: &str,
+    remove: bool,
+    enabled: Option<bool>,
+    bundle: &Path,
+) -> Result<Environment> {
     let l = layout(game, runner)?;
     let _lock = workspace_lock(&l)?;
     let mut catalog = catalog(&l)?;
@@ -845,10 +935,15 @@ fn change(game: &Path, runner: &Path, id: &str, remove: bool, bundle: &Path) -> 
         }
         fs::remove_file(parked)?;
     } else {
-        catalog.entries[index].enabled = !old.enabled;
+        let requested = enabled.unwrap_or(!old.enabled);
+        if requested == old.enabled {
+            return inspect(game, runner, bundle);
+        }
+        catalog.entries[index].enabled = requested;
         let dest = managed(&l, &catalog.entries[index])?;
         if catalog.entries[index].enabled {
             if old.kind == "asset" {
+                validate_asset(&source)?;
                 for file in files_under(&l.stream)? {
                     ensure!(
                         !file.file_name().is_some_and(|n| n
@@ -946,9 +1041,14 @@ pub async fn mod_import(
     source: PathBuf,
     target: Option<String>,
 ) -> Result<Environment, String> {
+    let work = crate::index::work_dir(&app)?;
     command(app, true, move |bundle| {
         game_closed()?;
-        import_file_named(&game, &runner, &source, target.as_deref(), bundle)
+        if source.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb") || e.eq_ignore_ascii_case("gltf")) {
+            import_model(&game, &runner, &source, target.as_deref().context("Open the original model and choose Import for a GLB/glTF replacement; add-on registration is not implemented yet")?, &work, bundle)
+        } else {
+            import_file_named(&game, &runner, &source, target.as_deref(), bundle)
+        }
     })
     .await
 }
@@ -975,10 +1075,11 @@ pub async fn mod_change(
     runner: PathBuf,
     id: String,
     remove: bool,
+    enabled: Option<bool>,
 ) -> Result<Environment, String> {
     command(app, true, move |bundle| {
         game_closed()?;
-        change(&game, &runner, &id, remove, bundle)
+        change_to(&game, &runner, &id, remove, enabled, bundle)
     })
     .await
 }
@@ -1135,11 +1236,16 @@ mod tests {
         assert_eq!(fs::read(parent.join("mods/Kerosene.asi")).unwrap(), b"keep");
     }
     #[test]
-    fn imported_script_can_be_disabled_enabled_and_removed() {
+    fn imported_asset_can_be_disabled_enabled_and_removed() {
         let f = Fixture::new();
         setup(&f.game, &f.runner, &f.bundle).unwrap();
-        let source = f.root.join("example.luau");
-        fs::write(&source, "vise.log('hello')").unwrap();
+        let source = f.root.join("example.zdr");
+        let mut bytes = b"RSC8".to_vec();
+        bytes.extend(0x1fb1_u32.to_le_bytes());
+        bytes.extend(27_u32.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 16]);
+        fs::write(&source, bytes).unwrap();
         let first = import_file(&f.game, &f.runner, &source, &f.bundle).unwrap();
         let id = &first.entries[0].id;
         assert!(import_file(&f.game, &f.runner, &source, &f.bundle).is_err());
@@ -1154,6 +1260,75 @@ mod tests {
         assert!(source.is_file());
         assert!(fs::read_dir(f.game.join("data/ttdb")).unwrap().next().is_none());
     }
+    #[test]
+    fn repeated_disable_request_never_reenables_an_import() {
+        let f = Fixture::new();
+        setup(&f.game, &f.runner, &f.bundle).unwrap();
+        let source = f.root.join("explicit.zdr");
+        let mut bytes = b"RSC8".to_vec();
+        bytes.extend(0x1fb1_u32.to_le_bytes());
+        bytes.extend(27_u32.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 16]);
+        fs::write(&source, bytes).unwrap();
+        let first = import_file(&f.game, &f.runner, &source, &f.bundle).unwrap();
+        for _ in 0..2 {
+            let result = change_to(&f.game, &f.runner, &first.entries[0].id, false, Some(false), &f.bundle).unwrap();
+            assert!(!result.entries[0].enabled);
+        }
+        assert!(
+            change_to(&f.game, &f.runner, &first.entries[0].id, false, Some(true), &f.bundle)
+                .unwrap()
+                .entries[0]
+                .enabled
+        );
+    }
+
+    #[test]
+    fn unavailable_bundle_component_does_not_block_reverting_imports() {
+        let f = Fixture::new();
+        setup(&f.game, &f.runner, &f.bundle).unwrap();
+        let source = f.root.join("revert.zdr");
+        let mut bytes = b"RSC8".to_vec();
+        bytes.extend(0x1fb1_u32.to_le_bytes());
+        bytes.extend(27_u32.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 16]);
+        fs::write(&source, bytes).unwrap();
+        let first = import_file(&f.game, &f.runner, &source, &f.bundle).unwrap();
+        fs::remove_file(f.bundle.join("vise/vise_core.dll")).unwrap();
+        let unavailable = inspect(&f.game, &f.runner, &f.bundle).unwrap();
+        assert!(!unavailable.ready);
+        assert_eq!(unavailable.entries.len(), 1);
+        let disabled = change(&f.game, &f.runner, &first.entries[0].id, false, &f.bundle).unwrap();
+        assert!(!disabled.entries[0].enabled);
+        assert!(!disabled.ready);
+        let removed = change(&f.game, &f.runner, &first.entries[0].id, true, &f.bundle).unwrap();
+        assert!(removed.entries.is_empty());
+        assert!(source.is_file());
+    }
+
+    #[test]
+    fn streaming_setup_does_not_read_or_install_lua_and_script_imports_stop() {
+        let f = Fixture::new();
+        // A directory cannot be read as a plugin; streaming must ignore it completely.
+        fs::create_dir_all(f.bundle.join("vise/plugins/vise-luau.asi")).unwrap();
+        let info = setup(&f.game, &f.runner, &f.bundle).unwrap();
+        assert!(info.ready);
+        let l = layout(&f.game, &f.runner).unwrap();
+        assert!(!l.plugins.join("vise-luau.asi").exists());
+        let script = f.root.join("test.luau");
+        fs::write(&script, "print('synthetic')").unwrap();
+        assert!(
+            format!(
+                "{:#}",
+                import_file(&f.game, &f.runner, &script, &f.bundle).err().unwrap()
+            )
+            .contains("temporarily unavailable")
+        );
+        assert!(catalog(&l).unwrap().entries.is_empty());
+    }
+
     #[test]
     fn rejects_traversal_original_game_and_renamed_glb() {
         let f = Fixture::new();
@@ -1182,9 +1357,9 @@ mod tests {
         let l = layout(&f.game, &f.runner).unwrap();
         let source = f.root.join("custom.zdr");
         let mut bytes = Vec::from(*b"RSC8");
-        bytes.extend(0x1f00_u32.to_le_bytes());
-        bytes.extend(16_u32.to_le_bytes());
-        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(0x1fb1_u32.to_le_bytes());
+        bytes.extend(27_u32.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
         bytes.extend([0; 16]);
         fs::write(&source, &bytes).unwrap();
         fs::create_dir_all(l.stream.join("other-pack")).unwrap();
@@ -1222,15 +1397,20 @@ mod tests {
         setup(&f.game, &f.runner, &f.bundle).unwrap();
         let source = f.root.join("edited.zdr");
         let mut bytes = Vec::from(*b"RSC8");
-        bytes.extend(0x1f00_u32.to_le_bytes());
-        bytes.extend(16_u32.to_le_bytes());
-        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(0x1fb1_u32.to_le_bytes());
+        bytes.extend(27_u32.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
         bytes.extend([0; 16]);
         fs::write(&source, &bytes).unwrap();
         let report = import_file_named(&f.game, &f.runner, &source, Some("warehouse"), &f.bundle).unwrap();
         let l = layout(&f.game, &f.runner).unwrap();
         assert!(report.entries[0].relative.ends_with("warehouse.zdr"));
         assert_eq!(fs::read(&source).unwrap(), bytes);
+        let mut wrong = bytes.clone();
+        wrong[4] = 0x41;
+        wrong[8] = 20;
+        fs::write(&source, wrong).unwrap();
+        assert!(validate_asset(&source).is_err());
         let glb = f.root.join("edited.glb");
         fs::write(&glb, b"glTF synthetic").unwrap();
         assert!(import_file_named(&f.game, &f.runner, &glb, Some("warehouse"), &f.bundle).is_err());

@@ -7,6 +7,7 @@ import {
   Film,
   FolderTree,
   Languages,
+  Layers,
   type LucideIcon,
   Map as MapIcon,
   Music,
@@ -33,6 +34,7 @@ const icons: Record<Section, LucideIcon> = {
   map: MapIcon,
   interiors: DoorOpen,
   mining: Pickaxe,
+  lods: Layers,
 };
 
 /** The explorer, then the sections built from the game data, by family; arrows move between the tabs. */

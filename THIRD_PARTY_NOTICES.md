@@ -38,3 +38,29 @@ The frozen texture converter includes CPython 3.13 (PSF license), Pillow 12.1.1 
 and NumPy 2.4.2 (BSD-3-Clause and included bundled-library notices). Their license texts are collected into the
 distributed mod-tools/licenses directory. PyInstaller 6.19.0's GPL exception permits distributing the bootloader
 with the converter; see https://pyinstaller.org/en/stable/license.html. VISE/Luau license texts accompany the setup files.
+
+## Native static model conversion (0.32.0 development)
+
+Four unmodified geometry encoder modules by zexrox from Vehicle Forge, GPL-3.0-only, are kept in
+scripts/mod-tools/vendor/model_geometry with exact provenance:
+https://github.com/zexrox/vehicle-forge/tree/b015025e9e1057bbddd3b37552f83a1c23412faa/compiler
+
+The meshlet encoder and OpenVI's packed normal/tangent frame implementation follow OpenRage's MIT-licensed code.
+Copyright (c) 2026 OpenRage contributors. The full notice is retained beside the modules and in the bundled licenses.
+Frame and native bounds layouts were cross-checked against OpenRage revision
+5f5c0d5dd4e38c6938434a289377b9694ededafc, geometry_encode.rs, streams.rs, write/geometry/mod.rs and write/geometry/per_geometry/mod.rs.
+
+VISE's MIT-licensed stream-prop drawable writer at 5f08670876891d680828b344b8e0f765ee5199f9
+was reviewed as a reference for template-based loose RSC8 replacements. Its code is not copied.
+No archive cryptography, executable processing, proprietary SDK material, native catalogs or game assets are bundled.
+
+0.32.0 security review: the prebuilt VISE Lua plugin is excluded after Microsoft Defender quarantined the
+bundled v0.9.1 file as Trojan:Script/Wacatac.B!ml. This project does not establish that the detection is a
+false positive. Script import is suspended; streaming uses the separately bundled VFS and texture components.
+The quarantined file is not restored or allowlisted. Existing credits and license notices remain.
+
+Blender glTF import/export colour handling was reviewed as an interoperability reference:
+https://github.com/KhronosGroup/glTF-Blender-IO/blob/main/addons/io_scene_gltf2/blender/imp/mesh.py
+https://github.com/KhronosGroup/glTF-Blender-IO/blob/main/addons/io_scene_gltf2/blender/exp/primitive_attributes.py
+No Blender code is copied. Original mask recovery recognizes measured, unambiguous
+BYTE_COLOR sRGB8 / linear UNORM16 round trips against the selected native template.

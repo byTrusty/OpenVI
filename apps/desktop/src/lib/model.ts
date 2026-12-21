@@ -1,8 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 
+import type { Entry } from './fs';
+
 /** The GLB file of the model resource at `path` (`<archive>#<offset>`), exported on first use. */
-export function modelPreview(root: string, path: string): Promise<string> {
-  return invoke<string>('model_preview', { root, path });
+export function modelPreview(root: string, path: string, member: string | null = null): Promise<string> {
+  return invoke<string>('model_preview', { root, path, member });
 }
 
 /** The GLB file of vehicle `name` in configuration `config`, wheels fitted (scans levels.rpf first if needed). */
@@ -34,4 +36,18 @@ export type MaterialReport = { index: number; shader: string; class: string | nu
 /** The materials of the exported GLB `glb`, each texture with its status. */
 export function modelMaterials(glb: string): Promise<MaterialReport[]> {
   return invoke<MaterialReport[]>('model_materials', { glb });
+}
+
+export type FoundModel = { entry: Entry; member: string | null; container: string | null };
+export function findModel(root: string, name: string): Promise<FoundModel | null> {
+  return invoke('model_lookup', { root, name });
+}
+
+export type LodList = { models: FoundModel[]; total: number; unavailable: string[] };
+export function lodModels(root: string, filter: string): Promise<LodList> {
+  return invoke('model_lods', { root, filter });
+}
+
+export function modelMembers(root: string, filter: string): Promise<LodList> {
+  return invoke('model_members', { root, filter });
 }

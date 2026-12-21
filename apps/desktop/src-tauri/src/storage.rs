@@ -20,7 +20,6 @@ fn is_link(metadata: &fs::Metadata) -> bool {
 }
 
 const METADATA: [&str; 3] = ["index", "catalog", "names"];
-const PREVIEW_BUDGET: u64 = 512 * 1024 * 1024;
 
 pub(crate) struct Session {
     directory: PathBuf,
@@ -160,42 +159,6 @@ fn sync_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Stop between jobs instead of allowing another browsing session to fill the disk.
-/// One model/export job can temporarily exceed this threshold; world jobs use batches of eight.
-pub(crate) fn check_budget(work: &Path) -> Result<()> {
-    fn size(path: &Path, total: &mut u64) -> Result<()> {
-        let Ok(metadata) = fs::symlink_metadata(path) else {
-            return Ok(());
-        };
-        if is_link(&metadata) {
-            return Ok(());
-        }
-        if metadata.is_file() {
-            *total = total.saturating_add(metadata.len());
-        } else if metadata.is_dir() {
-            for entry in fs::read_dir(path)? {
-                size(&entry?.path(), total)?;
-                if *total >= PREVIEW_BUDGET {
-                    break;
-                }
-            }
-        }
-        Ok(())
-    }
-    let mut total = 0;
-    for entry in fs::read_dir(work)? {
-        let entry = entry?;
-        if !METADATA.iter().any(|kind| entry.file_name() == *kind) {
-            size(&entry.path(), &mut total)?;
-        }
-        ensure!(
-            total < PREVIEW_BUDGET,
-            "Temporary previews have reached 512 MiB. Export what you need, then close and reopen OpenVI to clear them."
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,23 +194,6 @@ mod tests {
         assert!(!first.directory.exists());
         third.close().unwrap();
         next.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn preview_limit_excludes_indexes_and_stops_further_generation() {
-        let root = std::env::temp_dir().join(format!("openvi-budget-test-{}", std::process::id()));
-        fs::create_dir_all(root.join("index")).unwrap();
-        File::create(root.join("index/metadata"))
-            .unwrap()
-            .set_len(PREVIEW_BUDGET)
-            .unwrap();
-        check_budget(&root).unwrap();
-        File::create(root.join("preview"))
-            .unwrap()
-            .set_len(PREVIEW_BUDGET)
-            .unwrap();
-        assert!(check_budget(&root).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

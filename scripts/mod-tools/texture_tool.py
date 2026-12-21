@@ -165,6 +165,9 @@ def convert(game, image, key_text, out, name=None, normal=False, pool_path=None,
 
 
 def main():
+    if "--model" in sys.argv:
+        from model_tool import main as model_main
+        return model_main()
     p = argparse.ArgumentParser()
     p.add_argument("--game", required=True)
     p.add_argument("--input", required=True)

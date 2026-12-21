@@ -50,19 +50,25 @@ export function ModelView({
   actions,
   busy = null,
   banner = null,
+  sourceNote = null,
   animation = null,
   keepView = false,
   ownExport = false,
+  initialMaterials = false,
+  allowModelImport = true,
 }: {
   path: string;
   title: string;
   actions?: ReactNode;
   busy?: string | null;
   banner?: string | null;
+  sourceNote?: string | null;
   /** Looks at the next model from where this one is looked at, and offers the sides of a person. */
   keepView?: boolean;
   /** `actions` export the model themselves. */
   ownExport?: boolean;
+  initialMaterials?: boolean;
+  allowModelImport?: boolean;
   /** A GLB whose animations play on this model (a clip exported on its own): switching clips keeps the model. */
   animation?: string | null;
 }) {
@@ -72,7 +78,7 @@ export function ModelView({
   const [mode, setMode] = useState<RenderMode>('lit');
   const [saved, setSaved] = useState<Outcome | null>(null);
   // Kept open from one model to the next, like the render mode.
-  const [showMaterials, setShowMaterials] = useState(false);
+  const [showMaterials, setShowMaterials] = useState(initialMaterials);
   /** Several models placed together (a weapon from its parts): no single GLB to export or report on. */
   const assembly = isAssembly(path);
 
@@ -131,7 +137,7 @@ export function ModelView({
               <span className="hidden lg:inline">Export</span>
             </button>
           )}
-          {!assembly && !ownExport && (
+          {!assembly && !ownExport && allowModelImport && (
             <button
               type="button"
               title={`Import a replacement for ${title} into the separate mods folder`}
@@ -214,6 +220,11 @@ export function ModelView({
             <div className="absolute inset-0 flex">
               <ErrorPanel title="This model cannot be shown" error={error} />
             </div>
+          )}
+          {stats && sourceNote && !(banner ?? error ?? clipError) && (
+            <p className="absolute inset-x-3 top-3 z-20 rounded-md border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground">
+              {sourceNote}
+            </p>
           )}
           {stats && (banner ?? error ?? clipError) && (
             <p

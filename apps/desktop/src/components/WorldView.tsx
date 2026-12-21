@@ -40,7 +40,7 @@ import { type Weather, weatherLabel } from '../lib/weather';
 import { countModels, findModels, groundNear, placementsOf } from '../lib/worldFind';
 import type { Picked, WorldHandle, WorldMode, WorldStatus } from '../lib/worldScene';
 import { readTree } from '../lib/worldTree';
-import { keepLastView, type WorldStart } from '../lib/worldView';
+import { keepLastView, lastView, type WorldStart } from '../lib/worldView';
 import { CaptureButtons } from './CaptureButtons';
 import { CopyButton, SavedNote } from './copy';
 import { Properties } from './preview';
@@ -96,6 +96,7 @@ export function WorldView({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<WorldHandle | null>(null);
+  const cameraRequest = useRef<{ root: string; start: WorldStart } | null>(null);
   const [status, setStatus] = useState<WorldStatus | null>(null);
   const [hour, setHour] = useState(10.5);
   const [water, setWater] = useState(true);
@@ -140,6 +141,9 @@ export function WorldView({
     const viewId = crypto.randomUUID();
     void import('../lib/worldScene').then(({ mountWorld }) => {
       if (disposed) return;
+      const resume = cameraRequest.current?.root === root && cameraRequest.current.start === start;
+      const camera = resume ? lastView(root) : start;
+      cameraRequest.current = { root, start };
       handle.current = mountWorld(
         element,
         {
@@ -150,7 +154,7 @@ export function WorldView({
         },
         setStatus,
         setPicked,
-        start,
+        camera,
       );
       setMounted((count) => count + 1);
       setTree({ state: 'loading' });

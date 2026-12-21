@@ -132,6 +132,18 @@ fn is_model(entry: &sixng_core::scan::Entry) -> bool {
 
 /// The model at `offset` in the archive `archive_id` (already scanned into `<work>/index`), as a GLB file.
 pub fn model_glb(game_root: &Path, work_dir: &Path, archive_id: &str, offset: u64) -> Result<PathBuf> {
+    model_member_glb(game_root, work_dir, archive_id, offset, None)
+}
+
+/// An existing named member is selected through the same exporter used by world streaming.
+/// This does not change the native resource or invent an archive offset.
+pub fn model_member_glb(
+    game_root: &Path,
+    work_dir: &Path,
+    archive_id: &str,
+    offset: u64,
+    member: Option<&str>,
+) -> Result<PathBuf> {
     prune_stale_exports(game_root, work_dir);
     let workspace = Workspace::new(game_root, work_dir);
     let archive = workspace.resolve(archive_id)?;
@@ -142,6 +154,8 @@ pub fn model_glb(game_root: &Path, work_dir: &Path, archive_id: &str, offset: u6
         .find(|entry| entry.off == offset)
         .with_context(|| format!("no resource at {offset:#x} in {archive_id}"))?;
     anyhow::ensure!(is_model(entry), "the resource at {offset:#x} is not a model");
+    let selected = member_entry(entry, member)?;
+    let entry = &selected;
 
     let out = work_dir
         .join("models")
@@ -162,6 +176,127 @@ pub fn model_glb(game_root: &Path, work_dir: &Path, archive_id: &str, offset: u6
         }
     }
     bail!("SixNG exported no mesh for this model")
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelLocation {
+    pub name: String,
+    pub offset: u64,
+    pub size: u64,
+    pub member: Option<String>,
+    pub container: Option<String>,
+}
+
+fn member_entry(entry: &sixng_core::scan::Entry, member: Option<&str>) -> Result<sixng_core::scan::Entry> {
+    let mut selected = entry.clone();
+    if let Some(query) = member {
+        let exact = entry
+            .members
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(query))
+            .with_context(|| format!("{query} is not a member of the resource at {:#x}", entry.off))?;
+        selected.id = format!("{}#{exact}", entry.id);
+        selected.name = Some(exact.clone());
+    }
+    Ok(selected)
+}
+
+fn named_model(entries: &[sixng_core::scan::Entry], query: &str) -> Option<ModelLocation> {
+    let query = query.trim();
+    if query.is_empty() {
+        return None;
+    }
+    for entry in entries.iter().filter(|entry| is_model(entry)) {
+        if let Some(name) = entry.members.iter().find(|name| name.eq_ignore_ascii_case(query)) {
+            return Some(ModelLocation {
+                name: name.clone(),
+                offset: entry.off,
+                size: entry.usize,
+                member: Some(name.clone()),
+                container: entry.name.clone(),
+            });
+        }
+        if entry
+            .name
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case(query))
+        {
+            return Some(ModelLocation {
+                name: entry.name.clone()?,
+                offset: entry.off,
+                size: entry.usize,
+                member: None,
+                container: None,
+            });
+        }
+    }
+    None
+}
+
+/// Resolve standalone models and named members already recovered from levels.rpf.
+pub fn find_model(index_dir: &Path, query: &str) -> Result<Option<ModelLocation>> {
+    let index = crate::index_cache::load(index_dir, VEHICLE_MODELS)?;
+    Ok(named_model(&index.entries, query))
+}
+
+fn lod_locations(entries: &[sixng_core::scan::Entry], filter: &str) -> Vec<ModelLocation> {
+    let filter = filter.trim().to_ascii_lowercase();
+    let mut models = Vec::new();
+    for entry in entries.iter().filter(|entry| is_model(entry)) {
+        let names: Vec<_> = if entry.members.is_empty() {
+            entry.name.iter().collect()
+        } else {
+            entry.members.iter().collect()
+        };
+        for name in names {
+            let lower = name.to_ascii_lowercase();
+            if !(lower.contains("_lod") || lower.contains("_slod")) || !lower.contains(&filter) {
+                continue;
+            }
+            let grouped = !entry.members.is_empty();
+            models.push(ModelLocation {
+                name: name.clone(),
+                offset: entry.off,
+                size: entry.usize,
+                member: grouped.then(|| name.clone()),
+                container: grouped.then(|| entry.name.clone()).flatten(),
+            });
+        }
+    }
+    models.sort_by(|a, b| a.name.cmp(&b.name).then(a.offset.cmp(&b.offset)));
+    models
+}
+
+/// Recovered LOD/SLOD model names, including every named grouped member, without exporting meshes.
+pub fn lod_models(index_dir: &Path, filter: &str) -> Result<Vec<ModelLocation>> {
+    let index = crate::index_cache::load(index_dir, VEHICLE_MODELS)?;
+    Ok(lod_locations(&index.entries, filter))
+}
+
+/// Named grouped models in any already-scanned archive. Offsets remain those of their container.
+pub fn member_models(index_dir: &Path, archive_id: &str, filter: &str, lod_only: bool) -> Result<Vec<ModelLocation>> {
+    let index = crate::index_cache::load(index_dir, archive_id)?;
+    if lod_only {
+        return Ok(lod_locations(&index.entries, filter));
+    }
+    let filter = filter.trim().to_ascii_lowercase();
+    let mut models = Vec::new();
+    for entry in index.entries.iter().filter(|entry| is_model(entry)) {
+        for name in &entry.members {
+            if !name.to_ascii_lowercase().contains(&filter) {
+                continue;
+            }
+            models.push(ModelLocation {
+                name: name.clone(),
+                offset: entry.off,
+                size: entry.usize,
+                member: Some(name.clone()),
+                container: entry.name.clone(),
+            });
+        }
+    }
+    Ok(models)
 }
 
 /// Find the same resource a user opens in Explorer: prefer the high-detail model, then the plain model.
@@ -513,5 +648,56 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
 
         assert!(result.is_err());
+    }
+    #[test]
+    fn named_models_resolve_group_members_without_mistaking_them_for_offsets() {
+        let (root, offsets) = game("named-member");
+        let index = crate::index_cache::load(&root.join("work/index"), "common.rpf").unwrap();
+        let mut group = index
+            .entries
+            .iter()
+            .find(|entry| entry.off == offsets[3])
+            .unwrap()
+            .clone();
+        group.rtype = Some("dr".into());
+        group.name = Some("synthetic_group".into());
+        group.members = vec!["synthetic_roof_lod".into(), "synthetic_building_lod".into()];
+        let found = named_model(&[group.clone()], "SYNTHETIC_BUILDING_LOD").unwrap();
+        assert_eq!(found.offset, group.off);
+        assert_eq!(found.member.as_deref(), Some("synthetic_building_lod"));
+        assert_eq!(found.container.as_deref(), Some("synthetic_group"));
+        let one = member_entry(&group, found.member.as_deref()).unwrap();
+        assert_eq!(one.id, format!("{}#synthetic_building_lod", group.id));
+        assert_eq!(one.off, group.off);
+        assert!(member_entry(&group, Some("../not_a_member")).is_err());
+        assert!(named_model(&[group.clone()], "building").is_none());
+        assert!(named_model(&[group], "synthetic_group").unwrap().member.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn lod_browser_lists_grouped_members_and_filters_their_names() {
+        let (root, offsets) = game("lod-browser");
+        let index = crate::index_cache::load(&root.join("work/index"), "common.rpf").unwrap();
+        let mut group = index
+            .entries
+            .iter()
+            .find(|entry| entry.off == offsets[3])
+            .unwrap()
+            .clone();
+        group.rtype = Some("dr".into());
+        group.name = Some("synthetic_container".into());
+        group.members = vec![
+            "synthetic_wall_lod".into(),
+            "synthetic_building_lod".into(),
+            "synthetic_hi".into(),
+        ];
+        let all = lod_locations(&[group.clone()], "");
+        assert_eq!(all.len(), 2);
+        let filtered = lod_locations(&[group], "BUILDING_LOD");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "synthetic_building_lod");
+        assert!(filtered[0].member.is_some());
+        assert!(filtered[0].container.is_some());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

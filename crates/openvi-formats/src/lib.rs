@@ -23,6 +23,7 @@ pub mod index_cache;
 pub mod map;
 pub mod material_export;
 pub mod model;
+pub mod model_import;
 pub mod model_package;
 pub mod movies;
 pub mod names;

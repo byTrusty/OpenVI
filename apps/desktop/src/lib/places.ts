@@ -3,6 +3,7 @@ import type { Character } from './characters';
 import type { Garment } from './clothes';
 import type { Entry } from './fs';
 import type { Interior } from './map';
+import type { FoundModel } from './model';
 import type { Weapon } from './weapons';
 
 /** A folder or an archive listed in the explorer. */
@@ -12,10 +13,18 @@ export type ListPlace = { kind: 'list'; path: string };
 export type SearchPlace = { kind: 'search'; query: string; entries: Entry[]; truncated: boolean };
 
 /** A file or resource open on its own, in place of the list it was opened from. */
-export type ViewerPlace = { kind: 'viewer'; entry: Entry; from: ListPlace | SearchPlace };
+export type ViewerPlace = {
+  kind: 'viewer';
+  entry: Entry;
+  from: ListPlace | SearchPlace;
+  member?: string;
+  container?: string;
+  materials?: boolean;
+};
 
 /** A section of game data, or one of its items open on its own. */
 export type SectionPlace =
+  | { kind: 'section'; section: 'lods'; item: FoundModel | null }
   | { kind: 'section'; section: 'vehicles'; item: Vehicle | null }
   | { kind: 'section'; section: 'characters'; item: Character | null }
   | { kind: 'section'; section: 'clothes'; item: Garment | null }
@@ -52,6 +61,7 @@ export function itemName(place: SectionPlace): string | null {
   if (!place.item) return null;
   if (place.section === 'vehicles') return place.item.displayName ?? place.item.model ?? place.item.modelHash;
   if (place.section === 'clothes') return place.item.label;
+  if (place.section === 'lods') return place.item.entry.name;
   return place.item.name;
 }
 

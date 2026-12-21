@@ -18,6 +18,7 @@ import { FolderTree } from './components/FolderTree';
 import { HelpDialog } from './components/HelpDialog';
 import { InteriorPreview } from './components/InteriorPreview';
 import { InteriorsView } from './components/InteriorsView';
+import { LodsView } from './components/LodsView';
 import { MapView } from './components/MapView';
 import { MiningView } from './components/MiningView';
 import { ModsDialog } from './components/ModsDialog';
@@ -56,6 +57,8 @@ import {
   stopIndex,
 } from './lib/index';
 import type { Interior } from './lib/map';
+import { mergeModelMembers } from './lib/memberSearch';
+import { findModel, modelMembers } from './lib/model';
 import {
   type History,
   itemName,
@@ -318,7 +321,22 @@ export function App() {
     const query = text.trim();
     if (!root || !query) return;
     try {
+      if (/^[a-z0-9_]+$/i.test(query) && /(?:^|_)(?:s?lod)[0-9]*(?:_|$)/i.test(query)) {
+        const found = await findModel(root, query);
+        if (found) {
+          setSelected(null);
+          setFilter(query, 'lods');
+          setNotice(null);
+          await go(sectionRoot('lods'));
+          return;
+        }
+      }
       const view = await searchIndex(root, query);
+      if (/^[a-z0-9_. -]+$/i.test(query)) {
+        const members = await modelMembers(root, query);
+        view.entries = mergeModelMembers(view.entries, members.models);
+        view.truncated ||= members.total > members.models.length || members.unavailable.length > 0;
+      }
       setSelected(null);
       setFilter(query, 'explorer');
       await go({ kind: 'search', query, ...view });
@@ -328,6 +346,34 @@ export function App() {
       } else {
         setNotice(null);
       }
+    } catch (failure) {
+      fail(failure);
+    }
+  }
+
+  async function openMapModel(name: string) {
+    if (!root) return;
+    setNotice({ text: 'Finding the model and its grouped members…', tone: 'info' });
+    try {
+      const found = await findModel(root, name);
+      if (!found) {
+        await runSearch(name);
+        return;
+      }
+      setNotice(null);
+      if (/_s?lod/i.test(found.entry.name)) {
+        setFilter(name, 'lods');
+        await go({ kind: 'section', section: 'lods', item: found });
+        return;
+      }
+      await go({
+        kind: 'viewer',
+        entry: found.entry,
+        from: { kind: 'list', path: archiveOf(found.entry.path) },
+        member: found.member ?? undefined,
+        container: found.container ?? undefined,
+        materials: true,
+      });
     } catch (failure) {
       fail(failure);
     }
@@ -354,14 +400,37 @@ export function App() {
   }
 
   /** Shows an entry on its own, over the list it is in. */
-  function view(entry: Entry) {
+  function view(entry: Entry, materials = false) {
     const from = place && listOf(place);
     if (!from) return;
     select(entry.path);
-    void go({ kind: 'viewer', entry, from });
+    void go({
+      kind: 'viewer',
+      entry: { ...entry, path: entry.resourcePath ?? entry.path },
+      from,
+      materials: materials || !!entry.modelMember,
+      member: entry.modelMember,
+      container: entry.modelContainer,
+    });
   }
 
   function activate(entry: Entry) {
+    if (entry.modelMember) {
+      if (!/_s?lod/i.test(entry.name)) {
+        view(entry, true);
+        return;
+      }
+      void go({
+        kind: 'section',
+        section: 'lods',
+        item: {
+          entry: { ...entry, path: entry.resourcePath ?? entry.path },
+          member: entry.modelMember,
+          container: entry.modelContainer ?? null,
+        },
+      });
+      return;
+    }
     if (entry.kind === 'folder' || entry.kind === 'archive') {
       void go({ kind: 'list', path: entry.path });
     } else if (entry.location !== undefined) {
@@ -380,7 +449,7 @@ export function App() {
     const items = entryMenu(entry, {
       open: opens || isViewable(entry) ? () => activate(entry) : null,
       search: (query) => void runSearch(query),
-      exportAll: entry.kind === 'resource' ? () => setExporting(visible) : null,
+      exportAll: entry.kind === 'resource' && !entry.modelMember ? () => setExporting(visible) : null,
     });
     setMenu({ x, y, items });
   }
@@ -584,7 +653,7 @@ export function App() {
       case 'shaders':
         return <ShadersView root={root} filter={own} />;
       case 'map':
-        return <MapView root={root} filter={own} focus={mapFocus} onFind={(model) => void runSearch(model)} />;
+        return <MapView root={root} filter={own} focus={mapFocus} onFind={(model) => void openMapModel(model)} />;
       case 'interiors':
         return (
           <InteriorsView
@@ -593,6 +662,10 @@ export function App() {
             onOpen={(item) => openItem({ kind: 'section', section: 'interiors', item })}
             onShow={showInterior}
           />
+        );
+      case 'lods':
+        return (
+          <LodsView root={root} filter={own} onOpen={(item) => openItem({ kind: 'section', section: 'lods', item })} />
         );
       case 'mining':
         return <MiningView root={root} filter={own} onOpen={activate} onSearch={(query) => void runSearch(query)} />;
@@ -614,6 +687,16 @@ export function App() {
         <OutfitEditor root={root} character={open.item} />
       );
     }
+    if (open.section === 'lods')
+      return (
+        <DocumentView
+          root={root}
+          entry={open.item.entry}
+          member={open.item.member ?? undefined}
+          container={open.item.container ?? undefined}
+          initialMaterials
+        />
+      );
     if (open.section === 'clothes') return <GarmentPreview root={root} garment={open.item} />;
     if (open.section === 'interiors') {
       return <InteriorPreview root={root} interior={open.item} onShow={showInterior} />;
@@ -669,7 +752,15 @@ export function App() {
                 progress={progress?.archive === opening ? progress : null}
               />
             )}
-            {!opening && place.kind === 'viewer' && <DocumentView root={root} entry={place.entry} />}
+            {!opening && place.kind === 'viewer' && (
+              <DocumentView
+                root={root}
+                entry={place.entry}
+                member={place.member}
+                container={place.container}
+                initialMaterials={place.materials}
+              />
+            )}
             {/* Sections stay mounted once opened: what is selected and scrolled in them is there when one comes back. */}
             {sections.map(({ id }) =>
               visited.has(id) ? (

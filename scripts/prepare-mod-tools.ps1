@@ -4,6 +4,17 @@ $project = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $project 'apps\desktop\src-tauri\resources\mod-tools'
 $build = Join-Path $project 'target\mod-tools-build'
 New-Item -ItemType Directory -Path $build -Force | Out-Null
+# Do not retain the prebuilt scripting plugin from an earlier generated bundle.
+# Defender quarantined it; streaming builds exclude it pending independent review.
+foreach ($excludedLua in @(
+    (Join-Path $output 'vise/plugins/vise-luau.asi'),
+    (Join-Path $project 'target/debug/mod-tools/vise/plugins/vise-luau.asi')
+)) {
+    $resolvedExcluded = [IO.Path]::GetFullPath($excludedLua)
+    if (!$resolvedExcluded.StartsWith(([IO.Path]::GetFullPath($project) + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected generated plugin path' }
+    if (Test-Path -LiteralPath $resolvedExcluded) { Remove-Item -LiteralPath $resolvedExcluded -Force }
+}
+
 $env:PYINSTALLER_CONFIG_DIR = Join-Path $build 'cache'
 if (!$Bundle) {
     $Bundle = Join-Path $build 'VISE-0.9.1.zip'
@@ -16,7 +27,7 @@ if ((Get-FileHash -LiteralPath $Bundle -Algorithm SHA256).Hash.ToLowerInvariant(
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($Bundle)
 try {
-    foreach ($name in @('xinput1_4.dll','vise_core.dll','profiles/1.0.2.1.json','profiles/natives.1.0.2.1.json','plugins/vise-luau.asi','plugins/vise-vfs.asi','plugins/vise-textures.asi','licenses/VISE.txt','licenses/Luau.txt')) {
+    foreach ($name in @('xinput1_4.dll','vise_core.dll','profiles/1.0.2.1.json','profiles/natives.1.0.2.1.json','plugins/vise-vfs.asi','plugins/vise-textures.asi','licenses/VISE.txt','licenses/Luau.txt')) {
         $entry = $zip.GetEntry('VISE-Runner-Bundle-0.9.1-windows-x64/' + $name)
         if (!$entry) { throw "Missing VISE bundle file: $name" }
         $dest = Join-Path $output ('vise/' + $name)
@@ -37,6 +48,8 @@ Copy-Item -Path (Join-Path $build 'openvi-texture-tool/*') -Destination $dest -R
 # Include dependency license metadata rather than relying on the freezer to discover it.
 & $Python (Join-Path $tool 'copy_licenses.py') (Join-Path $output 'licenses')
 if ($LASTEXITCODE -ne 0) { throw 'Collecting dependency licenses failed' }
+Copy-Item -LiteralPath (Join-Path $tool 'vendor/model_geometry/OpenRage-LICENSE.txt') -Destination (Join-Path $output 'licenses/OpenRage.txt') -Force
+Copy-Item -LiteralPath (Join-Path $project 'LICENSE') -Destination (Join-Path $output 'licenses/VehicleForge-GPL-3.0.txt') -Force
 Copy-Item -LiteralPath (Join-Path $tool 'smoke-test.luau') -Destination (Join-Path $output 'smoke-test.luau') -Force
 $previousTool = $env:OPENVI_TEXTURE_TOOL
 try {

@@ -12,10 +12,28 @@
 </div>
 
 > [!NOTE]
-> This README describes **0.31.2**. Check [Releases](https://github.com/byTrusty/OpenVI/releases)
-> for published downloads. **You must supply your own game installation. Game files and example mods are not
-> included.** Texture replacement has a confirmed in-game test; native model conversion, add-on loading and
-> complete distant LOD coverage still need work.
+> The latest published installer is **0.31.2**. The `main` source is **0.32.8 development**;
+> no new release is being published yet. See the [development changelog](DEVELOPMENT_CHANGELOG.md)
+> for source changes. **You must supply your own game installation. Game files and example mods are not
+> included.** Texture replacement and a static GLB/glTF model replacement have been tested in-game;
+> the latest wall-streaming correction still needs a live retest. Add-on registration and distant LOD editing
+> remain unfinished.
+
+## In the development source: 0.32.8
+
+- **LODs beside Map and Interiors:** find named LOD members inside grouped resources and open their own materials.
+- **Static model replacements:** import an edited GLB or glTF/BIN against its original standalone model,
+  retaining existing textures, material bindings and collision. Imports remain in the reversible mods workspace.
+- **Safer Blender round trips:** preserve unchanged native surfaces/positions and original material-mask bytes
+  where they can be matched, and maintain validated texture-streaming bounds for edited geometry.
+- **Session map camera:** returning to Map restores the current session's position and direction;
+  closing the app resets it. Temporary previews no longer have the 512 MiB cutoff and are cleaned on exit.
+- **Streaming-only setup:** scripting is suspended while the prebuilt Lua plugin is under security review.
+  Missing components leave tracked Disable/Remove controls available.
+
+Rigged-model rebuilding, GLB add-on registration, automatic collision rebuilding and grouped-LOD replacement
+are not yet supported. Edited letter UVs still need to be mapped correctly in Blender. Existing imports must
+be re-imported to use the updated converter; they are not modified automatically.
 
 ## Download and run
 
@@ -29,10 +47,10 @@ The tools listed under [Build from source](#build-from-source-developers-only) a
 
 | Feature                                 | What you can do                                                                                                                                                                         |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Edit Mode**                           | Click the shield button, mimmicking IV's style, read the warning and choose **Continue**. The toolbar button becomes **Mods**, which opens the manager.                                                        |
+| **Edit Mode**                           | Click the shield button, mimmicking IV's style, read the warning and choose **Continue**. The toolbar button becomes **Mods**, which opens the manager.                                 |
 | **PNG / DDS importing**                 | Replace a texture from Materials using its original hash. Supported PNG imports match the original compression and regenerate mipmaps; DDS imports retain matching compressed mip data. |
 | **A separate mods workspace**           | Detect an existing compatible runtime, connect it to your game folder and keep imported files separate from the originals.                                                              |
-| **Tracked imports and revert controls** | See what OpenVI installed, then disable, enable or remove an import with 1 simple click. Restart the game to test the result.                                                                               |
+| **Tracked imports and revert controls** | See what OpenVI installed, then disable, enable or remove an import with 1 simple click. Restart the game to test the result.                                                           |
 | **Import beside Export**                | Open the replacement dialog directly from a model viewer. Model replacement currently accepts already game-ready native files; Blender GLB/glTF conversion is unfinished.               |
 | **Loader diagnostics**                  | Open the mods folder or VISE log from the manager, and refresh setup status with **Check**.                                                                                             |
 
@@ -117,8 +135,7 @@ keeping a non-loadable backup. One catalog tracks OpenVI imports; there is no JS
 <summary>Preview storage and development checks</summary>
 
 World model intermediates are removed after each batch, cell placements use IPC, and texture uploads wait in
-memory. Pending map uploads are capped at 128 MiB per view. A 512 MiB temporary-preview threshold stops subsequent
-jobs; one running job can temporarily exceed it. Close and reopen OpenVI to clear the preview session.
+memory. Pending map uploads are capped at 128 MiB per view. Temporary previews have no fixed 512 MiB cutoff and are cleaned up when OpenVI closes.
 
 The current checks passed **155 Rust tests, 42 frontend tests, six converter tests and three native texture test
 programs**, plus strict lint, type checks, formatting, the Windows installer build and updater-signature verification.
