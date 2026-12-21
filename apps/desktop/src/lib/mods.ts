@@ -21,18 +21,19 @@ export type ModEnvironment = {
   pending: string[];
   entries: ModEntry[];
 };
+export type ModelImportSource = { path: string; member?: string };
 export const modRunnerKey = 'openvi.modRunner';
 declare global {
   interface WindowEventMap {
     'openvi-import-texture': CustomEvent<{ key: string; normal: boolean }>;
-    'openvi-import-model': CustomEvent<{ model: string }>;
+    'openvi-import-model': CustomEvent<{ model: string; modelSource?: ModelImportSource }>;
   }
 }
 export function requestTextureImport(key: string, normal: boolean) {
   window.dispatchEvent(new CustomEvent('openvi-import-texture', { detail: { key, normal } }));
 }
-export function requestModelImport(model: string) {
-  window.dispatchEvent(new CustomEvent('openvi-import-model', { detail: { model } }));
+export function requestModelImport(model: string, modelSource?: ModelImportSource) {
+  window.dispatchEvent(new CustomEvent('openvi-import-model', { detail: { model, modelSource } }));
 }
 export function modEnvironment(game: string, runner: string): Promise<ModEnvironment> {
   return invoke('mod_environment', { game, runner });

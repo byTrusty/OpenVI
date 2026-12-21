@@ -160,6 +160,21 @@ pub fn model_member_glb(
     let out = work_dir
         .join("models")
         .join(format!("{}_{}", version(&archive.path), stores_version(game_root)));
+    if member.is_none() && !entry.members.is_empty() {
+        let folder = out.join("combined-v1").join(format!("{offset:x}"));
+        let output = folder.join("model.glb");
+        if output.is_file() && folder.join("materials.json").is_file() {
+            return Ok(output);
+        }
+        let mut members = Vec::new();
+        for name in &entry.members {
+            members.push((
+                name.clone(),
+                model_member_glb(game_root, work_dir, archive_id, offset, Some(name))?,
+            ));
+        }
+        return crate::model_group::combine(&members, &out, &folder);
+    }
     // An earlier export is reused ("skipped" lists no files); export again only when its files cannot be found.
     for force in [false, true] {
         let items = export_many(&archive, &[entry], &options(&out, force)?, Arc::new(|_, _, _| {}))?;

@@ -12,14 +12,14 @@
 </div>
 
 > [!NOTE]
-> The latest published installer is **0.31.2**. The `main` source is **0.32.13 development**;
+> The latest published installer is **0.31.2**. The `main` source is **0.32.14 development**;
 > no new release is being published yet. See the [development changelog](DEVELOPMENT_CHANGELOG.md)
 > for source changes. **You must supply your own game installation. Game files and example mods are not
 > included.** Texture replacement and a static GLB/glTF model replacement have been tested in-game;
-> the latest wall-streaming correction still needs a live retest. Add-on registration and distant LOD editing
-> remain unfinished.
+> the latest wall-streaming correction still needs a live retest. Selected static grouped-LOD replacement is
+> validated offline; its in-game test and add-on registration remain unfinished.
 
-## In the development source: 0.32.13
+## In the development source: 0.32.14
 
 - **Less map conversion work:** supported static map models bind colour textures directly from the existing
   texture store, avoiding the full material PNG export. Unsupported materials use the existing converter.
@@ -30,9 +30,9 @@
 - **Verified metadata names:** recover embedded map names that agree with their own identifiers, with bounded
   reads and automatic refresh of existing indexes. Missing original names stay unidentified.
 - **Grouped model selector:** choose an individual member of an SLOD/dictionary resource for its own preview,
-  materials and exports. The combined view still has a legacy material-table limitation and may show wrong colours.
+  materials, exports and GLB/glTF replacement. The combined preview retains each member’s own materials and texture report.
 - **LODs beside Map and Interiors:** find named LOD members inside grouped resources and open their own materials.
-- **Static model replacements:** import an edited GLB or glTF/BIN against its original standalone model,
+- **Static model replacements:** import an edited GLB or glTF/BIN against its original static model or selected grouped LOD,
   retaining existing textures and collision. Compatible original materials can be reused within the same shader family. Imports remain in the reversible mods workspace.
 - **Safer Blender round trips:** preserve unchanged native surfaces/positions and original material-mask bytes
   where they can be matched, and maintain validated texture-streaming bounds for edited geometry.
@@ -42,8 +42,9 @@
 - **Streaming-only setup:** scripting is suspended while the prebuilt Lua plugin is under security review.
   Missing components leave tracked Disable/Remove controls available.
 
-Rigged-model rebuilding, GLB add-on registration, automatic collision rebuilding and grouped-LOD replacement
-are not yet supported. Edited letter UVs still need to be mapped correctly in Blender. Existing imports must
+Rigged-model rebuilding, GLB add-on registration, automatic collision rebuilding and whole-group GLB imports
+are not yet supported. Grouped replacements retain the other members and are tracked/reverted as one native resource.
+An existing override for that resource must be removed before a new import; merging multiple member edits is unfinished. Edited letter UVs still need to be mapped correctly in Blender. Existing imports must
 be re-imported to use the updated converter; they are not modified automatically.
 
 ## Download and run

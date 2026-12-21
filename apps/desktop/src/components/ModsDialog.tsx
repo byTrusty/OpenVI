@@ -3,7 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, RefreshCw, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { type ModEnvironment, modEnvironment, modRunnerKey } from '../lib/mods';
+import { type ModEnvironment, type ModelImportSource, modEnvironment, modRunnerKey } from '../lib/mods';
 
 export function ModsDialog({
   game,
@@ -12,6 +12,7 @@ export function ModsDialog({
   initialKey = '',
   initialNormal = false,
   initialModel = '',
+  modelSource,
   onClose,
 }: {
   game: string;
@@ -20,6 +21,7 @@ export function ModsDialog({
   initialKey?: string;
   initialNormal?: boolean;
   initialModel?: string;
+  modelSource?: ModelImportSource;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -113,7 +115,15 @@ export function ModsDialog({
     });
     if (typeof source !== 'string') return;
     await run(
-      () => invoke('mod_import', { game, runner, source, target: model || null }),
+      () =>
+        invoke('mod_import', {
+          game,
+          runner,
+          source,
+          target: model || null,
+          targetPath: model ? modelSource?.path : null,
+          member: model ? modelSource?.member : null,
+        }),
       model
         ? 'Replacement installed in Mods. Restart the game to test it. Disable or remove this asset below to restore the original.'
         : 'Imported. Restart the game to test native assets. VISE may reload Luau scripts live.',
@@ -232,7 +242,9 @@ export function ModsDialog({
                 <h3 className="font-title text-sm">Replace {model}</h3>
                 <p>
                   The viewer supplied this asset name. GLB/glTF geometry is rebuilt using the original static model as
-                  its template, checked, and installed under its original name in Mods. Your source stays unchanged.
+                  its template, checked, and installed in Mods. Your source stays unchanged.
+                  {modelSource?.member &&
+                    ' This replaces the selected member inside its original grouped resource; the other members are retained. Disable/remove reverts this resource together.'}
                 </p>
                 <p className="text-muted-foreground">
                   Retain the exported geometry and shader names. Original materials and collision stay in use. Edited
@@ -303,10 +315,10 @@ export function ModsDialog({
             <section className="space-y-2">
               <h3 className="font-title text-sm">Native assets and scripts</h3>
               <p className="text-muted-foreground">
-                Replace a standalone static model from GLB/glTF exported with its original geometry and shader names.
-                Native materials and collision are retained; import edited images separately in Materials. Rigged
-                models, grouped rebuilding and GLB add-on registration are not supported yet. Game-ready RSC8 assets and
-                trusted .luau scripts can also be imported.
+                Replace a static model or selected grouped LOD from GLB/glTF exported with its original geometry and
+                shader names. Native materials and collision are retained; import edited images separately in Materials.
+                Rigged models, whole-group imports and GLB add-on registration are not supported yet. Game-ready RSC8
+                assets and trusted .luau scripts can also be imported.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button

@@ -12,7 +12,7 @@ fn word(bytes: &[u8], at: usize) -> Result<u32> {
 }
 
 /// Decode a relative glTF image URI. All image reads remain inside the canonical export cache root.
-fn image_path(uri: &str) -> Result<PathBuf> {
+pub(crate) fn image_path(uri: &str) -> Result<PathBuf> {
     let mut decoded = Vec::new();
     let mut bytes = uri.bytes();
     while let Some(byte) = bytes.next() {

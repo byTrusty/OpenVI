@@ -4,7 +4,7 @@ import { type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { type Outcome, runExport } from '../lib/actions';
 import { saveModel } from '../lib/export';
 import { GameRootContext } from '../lib/gameRoot';
-import { requestModelImport } from '../lib/mods';
+import { type ModelImportSource, requestModelImport } from '../lib/mods';
 import { isAssembly, type ModelStats, type RenderMode, type Side } from '../lib/scene';
 import { AnimationBar } from './AnimationBar';
 import { CaptureButtons } from './CaptureButtons';
@@ -56,6 +56,7 @@ export function ModelView({
   ownExport = false,
   initialMaterials = false,
   allowModelImport = true,
+  importSource,
 }: {
   path: string;
   title: string;
@@ -69,6 +70,7 @@ export function ModelView({
   ownExport?: boolean;
   initialMaterials?: boolean;
   allowModelImport?: boolean;
+  importSource?: ModelImportSource;
   /** A GLB whose animations play on this model (a clip exported on its own): switching clips keeps the model. */
   animation?: string | null;
 }) {
@@ -142,7 +144,7 @@ export function ModelView({
               type="button"
               title={`Import a replacement for ${title} into the separate mods folder`}
               disabled={!root}
-              onClick={() => requestModelImport(title)}
+              onClick={() => requestModelImport(title, importSource)}
               className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
             >
               <FolderUp className="size-3.5" />

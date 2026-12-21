@@ -5,6 +5,33 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.14 — Import a selected grouped LOD and retain its materials (development)
+
+- Adds Import beside Export when one grouped member is selected. Carries its actual archive path, offset and
+  member name through the Edit Mode confirmation and Mods dialog, avoiding ambiguous name-only lookup.
+  The combined All models view continues to require an individual selection for replacement.
+- Extends the existing static converter to edit a selected member inside its original native resource. Maps
+  compact exported shader slots back to that member's native slots, keeps sibling geometry/materials/bounds,
+  and updates only the selected drawable's validated bounds and texture-streaming structures.
+- Independent validation requires original graphics bytes to remain intact, rejects changes to unrelated system
+  bytes, verifies all member identities and checks sibling ownership, materials and bounds. Shared-geometry/buffer
+  members and unsupported/rigged layouts are rejected. Original game files remain unchanged.
+- Installs the checked containing resource under its original stream name in the separate mods workspace.
+  Disable/Remove reverts the resource together. Existing overrides are retained and block another import;
+  merging multiple edited members of the same resource remains unfinished. Raw native files cannot target one member.
+- Corrects All models previews by combining individual member exports with separate material/texture tables,
+  remapped glTF indices, member labels and a matching Materials report. Local origins remain combined; this
+  does not infer world placements. Selected-member export names remain suitable for the existing Blender workflow.
+- Read-only warehouse checks: seven meshes and 3,079 triangles round-trip unchanged. A 5 mm test geometry edit
+  rebuilds one mesh, preserves six, updates one streaming-bounds entry and passes independent validation of all
+  20 members. An unrelated-byte mutation is rejected. The combined view retains 43 member-owned material entries.
+  All generated probe files are removed; no game assets or native layout guesses are committed.
+- Synthetic checks cover separate member materials, texture/geometry index remapping, absent optional glTF fields,
+  compact-to-native shader mappings and preserving sibling roots. All 170 Rust, 62 frontend and 18 packaged-converter
+  tests passed, along with strict clippy, frontend lint, types and formatting. The packaged converter also passed the
+  changed warehouse LOD probe. Built and independently verified the signed private 0.32.14 installer.
+  Installation and edited-user-LOD in-game testing remain pending. No public release or tag.
+
 ## 0.32.13 — Reduce map conversion work and unblock visible fallbacks (development)
 
 - The 0.32.12 live marina test still showed long waits and missing ground/buildings. This update addresses

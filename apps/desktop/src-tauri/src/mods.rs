@@ -684,11 +684,14 @@ fn import_file_named(
 }
 
 /// Rebuild one exported static drawable, then use the existing reversible asset installer.
+#[allow(clippy::too_many_arguments)]
 fn import_model(
     game: &Path,
     runner: &Path,
     source: &Path,
     target: &str,
+    target_path: Option<&str>,
+    member: Option<&str>,
     work: &Path,
     bundle: &Path,
 ) -> Result<Environment> {
@@ -698,10 +701,25 @@ fn import_model(
     );
     plain_path(source)?;
     ensure!(inspect(game, runner, bundle)?.ready, "Set up the mod runtime first");
-    let found = openvi_formats::model::find_model(&work.join("index"), target)?
-        .context("Original model not found in the scanned levels archive")?;
-    ensure!(found.member.is_none(), "Grouped model rebuilding is not supported yet");
-    let archive = crate::fs::locate(game, &game.join("levels.rpf"))?.path;
+    let (archive, archive_id, offset, selected_member) = if let Some(path) = target_path {
+        let (archive, offset) = path.rsplit_once('#').context("Invalid original resource path")?;
+        let located = crate::fs::locate(game, Path::new(archive))?;
+        let offset = u64::from_str_radix(offset, 16).context("Invalid original resource offset")?;
+        (located.path, located.relative, offset, member.map(str::to_owned))
+    } else {
+        ensure!(
+            member.is_none(),
+            "A member replacement needs its original resource path"
+        );
+        let found = openvi_formats::model::find_model(&work.join("index"), target)?
+            .context("Original model not found in the scanned levels archive")?;
+        (
+            crate::fs::locate(game, &game.join("levels.rpf"))?.path,
+            "levels.rpf".to_owned(),
+            found.offset,
+            found.member,
+        )
+    };
     let staging_root = work.join("model-import");
     plain_path(&staging_root)?;
     fs::create_dir_all(&staging_root)?;
@@ -715,20 +733,25 @@ fn import_model(
         }
     }
     let scratch = Stage(stage);
-    openvi_formats::model_import::prepare(
+    let install_name = openvi_formats::model_import::prepare(
         &archive,
         &work.join("index"),
-        "levels.rpf",
-        found.offset,
+        &archive_id,
+        offset,
         target,
         &scratch.0,
+        selected_member.as_deref(),
     )?;
+    ensure!(
+        safe_name(&install_name) && install_name.is_ascii() && !install_name.contains('.'),
+        "Containing resource has no safe native streaming name"
+    );
     let tool = bundle.join("texture-tool").join("openvi-texture-tool.exe");
     ensure!(
         tool.is_file(),
         "Bundled model converter is missing; rebuild the mod tools"
     );
-    let output = scratch.0.join(format!("{target}.zdr"));
+    let output = scratch.0.join(format!("{install_name}.zdr"));
     let mut command = std::process::Command::new(tool);
     command
         .arg("--model")
@@ -754,7 +777,7 @@ fn import_model(
     let _ = openvi_formats::model_import::validate(&scratch.0, &output)?;
     // Do not install if the user started the game while conversion was running.
     game_closed()?;
-    import_file_named(game, runner, &output, Some(target), bundle)
+    import_file_named(game, runner, &output, Some(&install_name), bundle)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1040,13 +1063,16 @@ pub async fn mod_import(
     runner: PathBuf,
     source: PathBuf,
     target: Option<String>,
+    target_path: Option<String>,
+    member: Option<String>,
 ) -> Result<Environment, String> {
     let work = crate::index::work_dir(&app)?;
     command(app, true, move |bundle| {
         game_closed()?;
         if source.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb") || e.eq_ignore_ascii_case("gltf")) {
-            import_model(&game, &runner, &source, target.as_deref().context("Open the original model and choose Import for a GLB/glTF replacement; add-on registration is not implemented yet")?, &work, bundle)
+            import_model(&game, &runner, &source, target.as_deref().context("Open the original model and choose Import for a GLB/glTF replacement; add-on registration is not implemented yet")?, target_path.as_deref(), member.as_deref(), &work, bundle)
         } else {
+            ensure!(member.is_none(), "Choose an edited GLB/glTF to replace a grouped member; raw files cannot target one member");
             import_file_named(&game, &runner, &source, target.as_deref(), bundle)
         }
     })

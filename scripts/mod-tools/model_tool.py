@@ -247,7 +247,8 @@ def replace(source, template, metadata, output):
                 continue
             slot = model["geometries"].index(gi)
             table = sp(system, model["struct_off"] - 8 + 32, 2 * len(model["geometries"]))
-            struct.pack_into("<H", system, table + 2 * slot, shader)
+            struct.pack_into("<H", system, table + 2 * slot, info.get("native_shader_indices", list(range(len(info["shaders"]))))[shader])
+        native_shader = info.get("native_shader_indices", list(range(len(info["shaders"]))))[shader]
         vb = buffers[geo["vertex_buffer"]]["struct_off"]
         ib = buffers[geo["index_buffer"]]["struct_off"]
         record = geo["record_off"] - 8
@@ -257,7 +258,7 @@ def replace(source, template, metadata, output):
         primitive = {**primitive, "attributes": restore_mask_colors(baseline[gi], primitive["attributes"])}
         selected[gi] = primitive
         if unchanged(baseline[gi], primitive):
-            checks.append({"record": geo["record_off"], "shader": shader, "preserved": True})
+            checks.append({"record": geo["record_off"], "shader": native_shader, "preserved": True})
             continue
         decl = sp(system, vb + 64, 320)
         start = u64(system, vb + 24) - GFX
@@ -282,7 +283,7 @@ def replace(source, template, metadata, output):
         # Unknown content word at +0x30: retain it, as OpenRage's reviewed writer does.
         changed[gi] = native_positions(vertex, len(pts))
         original_points[gi] = old_points
-        checks.append({"record": geo["record_off"], "shader": shader, "positions": pts.tolist(), "indices": primitive["indices"].tolist(),
+        checks.append({"record": geo["record_off"], "shader": native_shader, "positions": pts.tolist(), "indices": primitive["indices"].tolist(),
                        "uvs": [primitive["attributes"][key].tolist() for key in sorted(primitive["attributes"])
                                if key.startswith("TEXCOORD_")],
                        "colors": [np.rint(primitive["attributes"][key] * 255).astype(int).tolist()
@@ -317,15 +318,19 @@ def replace(source, template, metadata, output):
                 write_box(system, at, low, high)
         model_boxes[model_at] = (low, high)
     # Update only drawable roots whose validated LOD tables reference these models.
-    roots = []
-    for field in range(0xa8, len(system) - 7, 8):
-        ptr = u64(system, field) - SYS
-        if not 0 <= ptr < len(system):
-            continue
-        end = system.find(0, ptr, min(ptr + 256, len(system)))
-        if end >= 0 and system[ptr:end].endswith(b".#dr"):
-            roots.append(field - 0xa8)
-    for root in set([0, *roots]):
+    roots = info.get("drawable_roots")
+    if roots is None:
+        roots = [0]
+        for field in range(0xa8, len(system) - 7, 8):
+            ptr = u64(system, field) - SYS
+            if not 0 <= ptr < len(system):
+                continue
+            end = system.find(0, ptr, min(ptr + 256, len(system)))
+            if end >= 0 and system[ptr:end].endswith(b".#dr"):
+                roots.append(field - 0xa8)
+    if not roots or any(not isinstance(root, int) or root < 0 or root + 176 > len(system) for root in roots):
+        raise ValueError("Invalid selected drawable roots")
+    for root in set(roots):
         owned = []
         for lod in range(4):
             field = root + 0x50 + 8 * lod
@@ -354,7 +359,7 @@ def replace(source, template, metadata, output):
             struct.pack_into("<4f", system, root + 32, *centre, radius)
             struct.pack_into("<3f", system, root + 48, *low)
             struct.pack_into("<3f", system, root + 64, *high)
-    streaming = update_boxes(system, set([0, *roots]), info, changed, original_points, sp)
+    streaming = update_boxes(system, set(roots), info, changed, original_points, sp)
     # Flat stored sections: one full-page run per section, as in Forge's reference writer.
     append(graphics, b"", 65536)
     page_map = append(system, bytes(48))

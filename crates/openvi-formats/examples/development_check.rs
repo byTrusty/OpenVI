@@ -65,6 +65,7 @@ fn main() -> Result<()> {
                 found.offset,
                 &args[4],
                 directory,
+                None,
             )?;
             println!("Template prepared");
         }

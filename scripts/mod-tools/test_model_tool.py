@@ -318,6 +318,38 @@ class ModelTests(unittest.TestCase):
                 replace(model, template, meta, out)
             self.assertFalse(out.exists())
 
+    def test_selected_member_uses_native_shader_indices_and_ignores_other_roots(self):
+        with tempfile.TemporaryDirectory() as folder:
+            template, meta, parts = fixture(folder)
+            info = json.loads(meta.read_text())
+            info["selected_member"] = "synthetic_member"
+            info["drawable_roots"] = [0]
+            info["native_shader_indices"] = [5]
+            meta.write_text(json.dumps(info))
+            # Add a sibling root that the old name scanner would try to rebuild.
+            raw = template.read_bytes()
+            sys_len = struct.unpack_from("<I", raw, 8)[0] & ~15
+            system = bytearray(raw[16:16+sys_len])
+            sibling = len(system)
+            system.extend(bytes(256))
+            label = len(system)
+            system.extend(b"sibling.#dr\0" + bytes(20))
+            struct.pack_into("<Q", system, sibling+168, SYS+label)
+            system.extend(bytes(-len(system)%16))
+            raw = raw[:8]+struct.pack("<II",len(system)|11,(len(raw)-16-sys_len)|1)+system+raw[16+sys_len:]
+            template.write_bytes(raw)
+            model = source(folder)
+            output = pathlib.Path(folder)/"result.zdr"
+            replace(model,template,meta,output)
+            converted = output.read_bytes()
+            new_len = struct.unpack_from("<I",converted,8)[0]&~15
+            new_system = converted[16:16+new_len]
+            binding = sp(new_system,parts["model"]+32)
+            self.assertEqual(struct.unpack_from("<H",new_system,binding)[0],5)
+            self.assertEqual(new_system[sibling:sibling+256],system[sibling:sibling+256])
+            checks = json.loads((pathlib.Path(folder)/"geometry-check.json").read_text())
+            self.assertEqual(checks["geometries"][0]["shader"],5)
+
     @unittest.skipUnless(os.environ.get("OPENVI_TEXTURE_TOOL"), "packaged converter check")
     def test_packaged_model_converter(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -73,7 +73,7 @@ import {
 } from './lib/places';
 import { sectionInfo, sections } from './lib/sections';
 
-type ModTarget = { key?: string; normal?: boolean; model?: string };
+type ModTarget = { key?: string; normal?: boolean; model?: string; modelSource?: { path: string; member?: string } };
 
 const lastFolderKey = 'openvi.lastGameFolder';
 
@@ -852,6 +852,7 @@ export function App() {
             initialKey={mods.key}
             initialNormal={mods.normal}
             initialModel={mods.model}
+            modelSource={mods.modelSource}
             onClose={() => setMods(null)}
           />
         )}

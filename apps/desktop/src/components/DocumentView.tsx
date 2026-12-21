@@ -146,7 +146,7 @@ export function DocumentView({
       sourceNote = `Grouped model inside ${container ?? entry.name}. Materials and exports belong to this member.`;
     else if (groupNames.length > 0)
       sourceNote =
-        'Combined local origins; the legacy whole-group material table may show incorrect colours. Choose an individual model for its own materials and export.';
+        'Combined local origins, with each model’s own materials. Select an individual model to export or import its replacement.';
     return (
       <ModelView
         path={path}
@@ -172,8 +172,9 @@ export function DocumentView({
             {!activeMember && hexButton}
           </>
         }
+        importSource={{ path: entry.path, member: activeMember }}
         initialMaterials={initialMaterials}
-        allowModelImport={groupReady && !activeMember && groupNames.length === 0}
+        allowModelImport={groupReady && (Boolean(activeMember) || groupNames.length === 0)}
         sourceNote={sourceNote}
       />
     );

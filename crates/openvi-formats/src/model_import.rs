@@ -88,7 +88,8 @@ pub fn prepare(
     offset: u64,
     name: &str,
     directory: &Path,
-) -> Result<()> {
+    member: Option<&str>,
+) -> Result<String> {
     let index = crate::index_cache::load(index_dir, archive_id)?;
     ensure!(
         std::fs::metadata(archive)?.len() == index.size,
@@ -100,7 +101,7 @@ pub fn prepare(
         .find(|entry| entry.off == offset)
         .context("Original resource is not indexed")?;
     ensure!(
-        entry.name.as_deref() == Some(name) && entry.rtype.as_deref() == Some("dr"),
+        (member.is_some() || entry.name.as_deref() == Some(name)) && entry.rtype.as_deref() == Some("dr"),
         "Select the original standalone drawable to replace"
     );
     let resource = Resource::load(archive, entry)?;
@@ -108,10 +109,20 @@ pub fn prepare(
         resource.sys.len() + resource.gfx.len() <= LIMIT as usize,
         "Original model exceeds 256 MiB"
     );
-    let info = drawable::describe(&resource);
+    let selection = member
+        .map(|member| crate::grouped_model::select(&resource, member))
+        .transpose()?;
+    let info = selection
+        .as_ref()
+        .map(|s| s.info.clone())
+        .unwrap_or_else(|| drawable::describe(&resource));
     ensure!(
         info.members.is_empty() && info.skeleton.is_empty(),
-        "Grouped and rigged resources require a different native converter"
+        "Select one static member; rigged and whole-group rebuilding are unsupported"
+    );
+    ensure!(
+        member.is_none_or(|member| member == name),
+        "Selected member differs from the import target"
     );
     ensure!(
         !info.geometries.is_empty() && !info.models.is_empty(),
@@ -160,8 +171,13 @@ pub fn prepare(
         .collect::<Result<_>>()?;
     let mut metadata = serde_json::to_value(&info)?;
     metadata["export_baseline"] = serde_json::to_value(baseline)?;
+    if let Some(selection) = selection {
+        metadata["selected_member"] = serde_json::to_value(member)?;
+        metadata["drawable_roots"] = serde_json::json!([selection.root]);
+        metadata["native_shader_indices"] = serde_json::to_value(selection.native_shaders)?;
+    }
     std::fs::write(directory.join("template.json"), serde_json::to_vec(&metadata)?)?;
-    Ok(())
+    entry.name.clone().context("Original resource has no streaming name")
 }
 
 #[derive(Deserialize)]
@@ -204,9 +220,25 @@ pub fn validate(directory: &Path, output: &Path) -> Result<(usize, usize)> {
         "Converted resource changed native geometry ownership"
     );
     let check: Check = serde_json::from_slice(&read(&directory.join("geometry-check.json"), 32 << 20)?)?;
+    let metadata: serde_json::Value = serde_json::from_slice(&read(&directory.join("template.json"), 32 << 20)?)?;
+    let member = metadata["selected_member"].as_str();
+    let expected_records: std::collections::HashSet<_> = if let Some(member) = member {
+        let selection = crate::grouped_model::select(&original, member)?;
+        let changed = check
+            .geometries
+            .iter()
+            .filter(|g| !g.preserved)
+            .map(|g| g.record)
+            .collect();
+        crate::grouped_model::validate_untouched(&original, &replacement, member, &changed)?;
+        selection.info.geometries.iter().map(|g| g.record_off).collect()
+    } else {
+        old.geometries.iter().map(|g| g.record_off).collect()
+    };
     ensure!(
-        check.geometries.len() == new.geometries.len(),
-        "Converted geometry report is incomplete"
+        check.geometries.len() == expected_records.len()
+            && check.geometries.iter().all(|g| expected_records.contains(&g.record)),
+        "Converted geometry report is incomplete or targets another member"
     );
     ensure!(old.models.len() == new.models.len(), "Native model count changed");
     for (previous, current) in old.models.iter().zip(&new.models) {
@@ -228,13 +260,9 @@ pub fn validate(directory: &Path, output: &Path) -> Result<(usize, usize)> {
                 current.shader_indices[slot] == desired,
                 "Native material binding differs from import"
             );
-            let before = old
-                .shaders
-                .get(previous.shader_indices[slot] as usize)
-                .context("Original shader missing")?;
-            let after = new.shaders.get(desired as usize).context("Selected shader missing")?;
             ensure!(
-                before.name_hash == after.name_hash,
+                crate::grouped_model::family(&original, &old, previous, previous.shader_indices[slot])?
+                    == crate::grouped_model::family(&replacement, &new, current, desired)?,
                 "Native material reuse crossed shader families"
             );
         }
