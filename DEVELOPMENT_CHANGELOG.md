@@ -5,6 +5,26 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.11 — Retain the loaded map between tabs (development)
+
+- Keeps the Map section's existing WebGL scene mounted when switching tabs or opening a model. The loaded
+  world, geometry, textures, camera, selections and viewing settings stay in this application session.
+  Other sections retain their existing React Activity behavior.
+- Pauses the hidden map's animation loop and ignores movement keys; new world streaming rounds pause too.
+  Existing in-flight requests may finish. Returning resumes the same scene, without releasing and rebuilding
+  its backend world scope. Both the 3D world and the top-down map can pause their render loops.
+- Changing game folders or closing OpenVI still disposes the scene. The existing session-storage cleanup
+  removes generated previews on exit and recovers abandoned sessions after a crash. No permanent payload
+  cache or full-game preload is added; normal distance-based streaming and memory eviction remain in place.
+- Temporary inspection transforms keep their existing reset controls and remain unsaved to game/mod files.
+- Future map work: preview tracked mod replacements at original placements, followed by placed add-ons.
+  Story/DLC visibility selection and native DLC-package registration require separate format validation.
+- Validation: all 54 frontend tests, lint, type checking and formatting passed. The pause/resume regressions
+  cover retained scene data, duplicate loops, cancelled callbacks and final disposal. Built and independently
+  verified the signed private installer, installed 0.32.11 and reopened the app. Manual map-tab timing remains
+  to be checked in the new session. Existing backend tests cover exit cleanup and stale-session recovery.
+- No public release or tag.
+
 ## 0.32.10 — Native normal-map preview convention (development)
 
 - Corrects tangent-space normal handedness in the viewer for SixNG-generated models carrying native shader

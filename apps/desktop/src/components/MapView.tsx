@@ -48,11 +48,13 @@ async function loadMap(root: string): Promise<MapData> {
  */
 export function MapView({
   root,
+  active,
   filter,
   onFind,
   focus,
 }: {
   root: string;
+  active: boolean;
   filter: string;
   onFind: (model: string) => void;
   /** A point to centre on when the map opens (from the Interiors section), metres. */
@@ -62,6 +64,11 @@ export function MapView({
   const [picked, setPicked] = useState<number | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<MapHandle | null>(null);
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+    handle.current?.setActive(active);
+  }, [active]);
   /** Counts the scenes mounted: each one gets its layers anew. */
   const [mounted, setMounted] = useState(0);
   /** Layers put in the scene, or on their way. */
@@ -100,6 +107,7 @@ export function MapView({
         loaded.value.info.interiors.flatMap((interior) => [interior.position[0], interior.position[1]]),
       );
       handle.current = mountMap(element, loaded.value.points, interiors, setPicked);
+      handle.current.setActive(activeRef.current);
       layersIn.current = new Set();
       setMounted((count) => count + 1);
       if (focus) handle.current.focus(focus.x, focus.y, 400);
@@ -209,6 +217,7 @@ export function MapView({
     return (
       <WorldView
         root={root}
+        active={active}
         points={points}
         models={info.models}
         start={world}

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 
+import { frameLoop } from './frameLoop';
 import { at, type Grid, type Ground } from './map';
 
 /** Entities as the backend sends them: 16 bytes each, x, y, z (f32, metres, Z-up) and the model index (u32). */
@@ -86,6 +87,7 @@ export function readLights(
 }
 
 export type MapHandle = {
+  setActive: (active: boolean) => void;
   /** Highlights the entities whose model is in `models` (null: every entity by height). */
   highlight: (models: ReadonlySet<number> | null) => void;
   /** Centres the view on `x, y` (metres) at about `span` metres across. */
@@ -280,18 +282,22 @@ export function mountMap(
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
   renderer.domElement.addEventListener('pointerup', onPointerUp);
 
-  let frameId = 0;
   function render() {
-    frameId = requestAnimationFrame(render);
     controls.update();
     // Points grow a little when zoomed in; the marker keeps its size on screen.
     material.size = Math.min(Math.max(1, camera.zoom * 0.5), 6);
     marker.scale.setScalar(metresPerPixel() * 10);
     renderer.render(scene, camera);
   }
-  render();
+  const framesLoop = frameLoop(render);
+  framesLoop.setActive(true);
 
   return {
+    setActive(active) {
+      controls.enabled = active;
+      framesLoop.setActive(active);
+      if (active) resize();
+    },
     highlight: paint,
     focus(x, y, wanted) {
       controls.target.set(x, y, 0);
@@ -396,7 +402,7 @@ export function mountMap(
       if (index !== null) marker.position.set(at(points.positions, index * 3), at(points.positions, index * 3 + 1), 1);
     },
     dispose() {
-      cancelAnimationFrame(frameId);
+      framesLoop.dispose();
       observer.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);

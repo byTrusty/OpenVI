@@ -9,6 +9,7 @@ import { TransformControls, type TransformControlsMode } from 'three/addons/cont
 import { Sky } from 'three/addons/objects/Sky.js';
 
 import { type Capturable, pictureOf } from './capture';
+import { frameLoop } from './frameLoop';
 import { at, type Detail, type Shape, type ShapeKind } from './map';
 import { readLights, readRoads } from './mapScene';
 import { nextShare } from './resolution';
@@ -41,6 +42,8 @@ export type WorldStatus = {
 };
 
 export type WorldHandle = {
+  /** Pause drawing, input and new streaming work without discarding the loaded world. */
+  setActive: (active: boolean) => void;
   /** Hour of the day, 0 to 24: the sun, the sky, the light. */
   setTime: (hour: number) => void;
   setWater: (shown: boolean) => void;
@@ -202,6 +205,7 @@ export function mountWorld(
   // It takes the whole view: a ring around it says nothing.
   renderer.domElement.style.outline = 'none';
 
+  let active = true;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 30000);
   camera.rotation.order = 'YXZ';
@@ -525,6 +529,7 @@ export function mountWorld(
   let speed = 25;
   const pressed = new Set<string>();
   const onKeyDown = (event: KeyboardEvent) => {
+    if (!active) return;
     if (
       event.target instanceof HTMLElement &&
       event.target.closest('input, textarea, select, [contenteditable="true"]')
@@ -709,7 +714,7 @@ export function mountWorld(
 
   /** Works out what is drawn from here, and what is missing. */
   function update() {
-    if (!tree) return;
+    if (!active || !tree) return;
     wide.copy(camera);
     wide.fov = Math.min(camera.fov + 30, 130);
     wide.far = camera.far;
@@ -858,6 +863,7 @@ export function mountWorld(
   }
 
   const streamer = window.setInterval(() => {
+    if (!active) return;
     update();
     models.pump();
     void askCell();
@@ -865,7 +871,6 @@ export function mountWorld(
     if (ground) void streamShapes(ground);
   }, 160);
 
-  let frameId = 0;
   let last = performance.now();
   let frames = 0;
   let fps = 0;
@@ -877,7 +882,6 @@ export function mountWorld(
   const shadowAt = new THREE.Vector3();
   const towardsSun = new THREE.Quaternion();
   function render(now: number) {
-    frameId = requestAnimationFrame(render);
     const delta = Math.min((now - last) / 1000, 0.1);
     last = now;
     const step = speed * delta * (pressed.has('ShiftLeft') || pressed.has('ShiftRight') ? 4 : 1);
@@ -952,9 +956,26 @@ export function mountWorld(
       });
     }
   }
-  frameId = requestAnimationFrame(render);
+  const framesLoop = frameLoop(render);
+  framesLoop.setActive(true);
 
   const handle: WorldHandle = {
+    setActive(shown) {
+      if (life.disposed || active === shown) return;
+      active = shown;
+      pressed.clear();
+      dragging = null;
+      pressedAt = null;
+      editingPointer = false;
+      transform.enabled = shown && transformMode !== null;
+      framesLoop.setActive(shown);
+      if (shown) {
+        last = performance.now();
+        fpsAt = last;
+        frames = 0;
+        resize();
+      }
+    },
     setTime,
     setWater(shown) {
       waterShown = shown;
@@ -1020,7 +1041,7 @@ export function mountWorld(
     },
     setTransformMode(mode) {
       transformMode = mode;
-      transform.enabled = mode !== null;
+      transform.enabled = active && mode !== null;
       attachTransform();
     },
     resetSelected() {
@@ -1072,7 +1093,7 @@ export function mountWorld(
     teleport,
     dispose() {
       life.disposed = true;
-      cancelAnimationFrame(frameId);
+      framesLoop.dispose();
       window.clearInterval(streamer);
       observer.disconnect();
       window.removeEventListener('keydown', onKeyDown);

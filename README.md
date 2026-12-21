@@ -12,14 +12,14 @@
 </div>
 
 > [!NOTE]
-> The latest published installer is **0.31.2**. The `main` source is **0.32.10 development**;
+> The latest published installer is **0.31.2**. The `main` source is **0.32.11 development**;
 > no new release is being published yet. See the [development changelog](DEVELOPMENT_CHANGELOG.md)
 > for source changes. **You must supply your own game installation. Game files and example mods are not
 > included.** Texture replacement and a static GLB/glTF model replacement have been tested in-game;
 > the latest wall-streaming correction still needs a live retest. Add-on registration and distant LOD editing
 > remain unfinished.
 
-## In the development source: 0.32.10
+## In the development source: 0.32.11
 
 - **Native normal-map preview correction:** compensate for the game's DirectX normal-map convention when viewing
   SixNG-generated models. This corrects shading direction, without changing original texture bytes or game mods.
@@ -32,8 +32,9 @@
   retaining existing textures and collision. Compatible original materials can be reused within the same shader family. Imports remain in the reversible mods workspace.
 - **Safer Blender round trips:** preserve unchanged native surfaces/positions and original material-mask bytes
   where they can be matched, and maintain validated texture-streaming bounds for edited geometry.
-- **Session map camera:** returning to Map restores the current session's position and direction;
-  closing the app resets it. Temporary previews no longer have the 512 MiB cutoff and are cleaned on exit.
+- **Session map scene:** switching tabs retains the loaded map, models, textures, camera and viewing settings.
+  Rendering, movement input and new streaming work pause while the map is hidden. Closing OpenVI clears the
+  session and its temporary preview files; no permanent model/texture cache is introduced.
 - **Streaming-only setup:** scripting is suspended while the prebuilt Lua plugin is under security review.
   Missing components leave tracked Disable/Remove controls available.
 

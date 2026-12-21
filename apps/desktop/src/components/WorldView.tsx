@@ -80,6 +80,7 @@ const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
  */
 export function WorldView({
   root,
+  active,
   points,
   models,
   start,
@@ -87,6 +88,7 @@ export function WorldView({
   onFind,
 }: {
   root: string;
+  active: boolean;
   points: MapPoints;
   /** Names of the models `points` place. */
   models: string[];
@@ -96,6 +98,11 @@ export function WorldView({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<WorldHandle | null>(null);
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+    handle.current?.setActive(active);
+  }, [active]);
   const cameraRequest = useRef<{ root: string; start: WorldStart } | null>(null);
   const [status, setStatus] = useState<WorldStatus | null>(null);
   const [hour, setHour] = useState(10.5);
@@ -156,6 +163,7 @@ export function WorldView({
         setPicked,
         camera,
       );
+      handle.current.setActive(activeRef.current);
       setMounted((count) => count + 1);
       setTree({ state: 'loading' });
       worldTree(root, viewId).then(

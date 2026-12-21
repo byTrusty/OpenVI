@@ -653,7 +653,15 @@ export function App() {
       case 'shaders':
         return <ShadersView root={root} filter={own} />;
       case 'map':
-        return <MapView root={root} filter={own} focus={mapFocus} onFind={(model) => void openMapModel(model)} />;
+        return (
+          <MapView
+            root={root}
+            active={!opening && section === 'map'}
+            filter={own}
+            focus={mapFocus}
+            onFind={(model) => void openMapModel(model)}
+          />
+        );
       case 'interiors':
         return (
           <InteriorsView
@@ -762,16 +770,29 @@ export function App() {
               />
             )}
             {/* Sections stay mounted once opened: what is selected and scrolled in them is there when one comes back. */}
-            {sections.map(({ id }) =>
-              visited.has(id) ? (
+            {sections.map(({ id }) => {
+              if (!visited.has(id)) return null;
+              if (id === 'map') {
+                // Activity tears down effects while hidden, which would destroy the loaded WebGL world.
+                return (
+                  <div
+                    key={`${root}:${id}`}
+                    className={!opening && section === id ? 'flex min-w-0 flex-1' : 'hidden'}
+                    inert={!!opening || section !== id}
+                  >
+                    {page(id)}
+                  </div>
+                );
+              }
+              return (
                 <Activity
                   key={`${root}:${id}`}
                   mode={!opening && section === id && !inSection?.item ? 'visible' : 'hidden'}
                 >
                   {page(id)}
                 </Activity>
-              ) : null,
-            )}
+              );
+            })}
             {!opening && inSection?.item && item(inSection)}
             {!opening && section === 'explorer' && place.kind !== 'viewer' && (
               <FileList
