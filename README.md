@@ -12,15 +12,17 @@
 </div>
 
 > [!NOTE]
-> The latest published installer is **0.31.2**. The `main` source is **0.32.9 development**;
+> The latest published installer is **0.31.2**. The `main` source is **0.32.10 development**;
 > no new release is being published yet. See the [development changelog](DEVELOPMENT_CHANGELOG.md)
 > for source changes. **You must supply your own game installation. Game files and example mods are not
 > included.** Texture replacement and a static GLB/glTF model replacement have been tested in-game;
 > the latest wall-streaming correction still needs a live retest. Add-on registration and distant LOD editing
 > remain unfinished.
 
-## In the development source: 0.32.9
+## In the development source: 0.32.10
 
+- **Native normal-map preview correction:** compensate for the game's DirectX normal-map convention when viewing
+  SixNG-generated models. This corrects shading direction, without changing original texture bytes or game mods.
 - **Verified metadata names:** recover embedded map names that agree with their own identifiers, with bounded
   reads and automatic refresh of existing indexes. Missing original names stay unidentified.
 - **Grouped model selector:** choose an individual member of an SLOD/dictionary resource for its own preview,

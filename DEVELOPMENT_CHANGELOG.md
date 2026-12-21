@@ -2,6 +2,24 @@
 
 Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history remains in [CHANGELOG.md](CHANGELOG.md).
 
+## 0.32.10 — Native normal-map preview convention (development)
+
+- Corrects tangent-space normal handedness in the viewer for SixNG-generated models carrying native shader
+  metadata. SixNG retains DirectX green in its PNGs; the glTF viewer expects the opposite convention. The
+  correction composes with GLTFLoader's own missing-tangent adjustment and runs once per shared material.
+- Regular GLBs, Blender re-exports, object-space normals and materials without native metadata retain their
+  own convention. Original textures, exported texture bytes, native assets and installed mods are unchanged.
+- Character audit: the inspected cs_lucia and player_story000_00 previews use different face meshes and
+  colour/normal pairs. Both currently use generic skin/eye PBR materials with a fixed roughness of 0.8.
+  The inspected poses have no animation; the view does not reproduce the game's full skin, eye, hair or
+  cutscene facial rendering. The normal correction alone is not claimed to restore cutscene likeness.
+- Synthetic regressions cover shared materials, repeated loading, both tangent cases, data texture preservation,
+  unrelated GLBs, missing maps and object-space normals. Visual comparison remains necessary.
+- Validation: all 51 frontend tests, lint, type checking and formatting passed. Built and independently
+  verified the signed private installer, installed 0.32.10 locally and checked the installed application and
+  converter against the build. No visual comparison is claimed; the character preview needs a fresh look.
+- Source update only; no public release or tag.
+
 ## 0.32.9 — Verified metadata names and grouped model selection (development)
 
 - Recovers a map metadata resource's own embedded block-descriptor name only when its self-name identifier

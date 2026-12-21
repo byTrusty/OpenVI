@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 import { type Capturable, pictureOf } from './capture';
+import { applyNativeNormalConvention } from './nativeMaterials';
 
 export type ModelStats = {
   meshes: number;
@@ -232,6 +233,9 @@ export async function loadGlb(path: string, failed: string[]): Promise<LoadedMod
   // Each texture of the GLB as the loader resolved it (already loaded: no new request); null when it failed.
   const resolved: unknown[] = await gltf.parser.getDependencies('texture');
   const json: unknown = gltf.parser.json;
+  const asset: unknown = typeof json === 'object' && json !== null ? Reflect.get(json, 'asset') : null;
+  const generator: unknown = typeof asset === 'object' && asset !== null ? Reflect.get(asset, 'generator') : null;
+  applyNativeNormalConvention(gltf.scene, generator);
   const missing: string[] = [];
   resolved.forEach((texture, index) => {
     if (texture) return;

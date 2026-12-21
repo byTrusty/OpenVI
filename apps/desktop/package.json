@@ -1,6 +1,6 @@
 {
   "name": "@openvi/desktop",
-  "version": "0.32.9",
+  "version": "0.32.10",
   "private": true,
   "description": "OpenVI desktop app (Tauri + React)",
   "license": "GPL-3.0-only",
