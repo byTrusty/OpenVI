@@ -31,7 +31,7 @@ export type SectionPlace =
   | { kind: 'section'; section: 'weapons'; item: Weapon | null }
   | {
       kind: 'section';
-      section: 'animations' | 'cutscenes' | 'audio' | 'text' | 'shaders' | 'mining' | 'map';
+      section: 'animations' | 'cutscenes' | 'audio' | 'text' | 'shaders' | 'mining' | 'map' | 'mods';
       item: null;
     }
   | { kind: 'section'; section: 'interiors'; item: Interior | null };

@@ -12,15 +12,22 @@
 </div>
 
 > [!NOTE]
-> The latest published installer is **0.31.2**. The `main` source is **0.32.15 development**;
+> The latest published installer is **0.31.2**. The `main` source is **0.32.19 development**;
 > no new release is being published yet. See the [development changelog](DEVELOPMENT_CHANGELOG.md)
 > for source changes. **You must supply your own game installation. Game files and example mods are not
 > included.** Texture replacement and a static GLB/glTF model replacement have been tested in-game;
-> the close-up wall colour/LOD regression remains unresolved. Selected static grouped-LOD replacement is
-> validated offline; its in-game test and add-on registration remain unfinished.
+> the warehouse HD/LOD/SLOD composition is now user-verified with blue walls and Trusty's artwork at all
+> distances on the tested VODKA setup. Other imported assets still need their own in-game checks;
+> add-on registration remains unfinished.
 
-## In the development source: 0.32.15
+## In the development source: 0.32.19
 
+- **Preserve working HD composition:** model imports keep original shading, colours and native buffers on
+  unchanged geometry by default. Clear that option for intentional normal or vertex-colour edits. The warehouse
+  conversion reproduces the game-tested file exactly: 37 original surfaces retained, four roof meshes rebuilt.
+- **Compatible streaming dependencies:** bundle a reproducibly built VISE streaming adapter that retains stock
+  resource dependencies. Model imports automatically migrate known older adapter versions with a backup;
+  unknown plugins are left untouched and the already-tested compatible adapter is retained.
 - **Less map conversion work:** supported static map models bind colour textures directly from the existing
   texture store, avoiding the full material PNG export. Unsupported materials use the existing converter.
   Individual model delivery and shared loading time for visible LOD fallbacks and nearby detail reduce queue delays.
@@ -59,7 +66,7 @@ The tools listed under [Build from source](#build-from-source-developers-only) a
 
 | Feature                                 | What you can do                                                                                                                                                                         |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Edit Mode**                           | Click the shield button, mimmicking IV's style, read the warning and choose **Continue**. The toolbar button becomes **Mods**, which opens the manager.                                 |
+| **Edit Mode**                           | Click the shield button, mimmicking IV's style, read the warning and choose **Continue**. The toolbar stays highlighted as **Edit Mode** and adds a **Mod Viewer** tab. Click a mod card to open its imported preview, with the list kept on the left.                                 |
 | **PNG / DDS importing**                 | Replace a texture from Materials using its original hash. Supported PNG imports match the original compression and regenerate mipmaps; DDS imports retain matching compressed mip data. |
 | **A separate mods workspace**           | Detect an existing compatible runtime, connect it to your game folder and keep imported files separate from the originals.                                                              |
 | **Tracked imports and revert controls** | See what OpenVI installed, then disable, enable or remove an import with 1 simple click. Restart the game to test the result.                                                           |

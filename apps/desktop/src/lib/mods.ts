@@ -17,11 +17,28 @@ export type ModEnvironment = {
   log: string;
   logExists: boolean;
   ready: boolean;
+  canAutoSetup: boolean;
   conflicts: string[];
   pending: string[];
   entries: ModEntry[];
 };
 export type ModelImportSource = { path: string; member?: string };
+export type ModSelection = { id: string; runner: string };
+export type ModPreview = {
+  title: string;
+  enabled: boolean;
+  choices: { key: string; name: string; member: string | null; lod: number }[];
+  selected: string | null;
+  path: string | null;
+  image: string | null;
+  width: number | null;
+  height: number | null;
+  text: string | null;
+  warnings: string[];
+};
+export function modPreview(game: string, runner: string, id: string, selection: string | null): Promise<ModPreview> {
+  return invoke('mod_preview', { game, runner, id, selection });
+}
 export const modRunnerKey = 'openvi.modRunner';
 declare global {
   interface WindowEventMap {

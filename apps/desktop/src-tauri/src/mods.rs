@@ -1,4 +1,7 @@
 //! Reversible loose mods through VISE. No archive writer or game-file mutation.
+#[path = "mods/runtime_compat.rs"]
+mod runtime_compat;
+
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
@@ -43,6 +46,7 @@ pub struct Environment {
     log: PathBuf,
     log_exists: bool,
     ready: bool,
+    can_auto_setup: bool,
     conflicts: Vec<String>,
     pending: Vec<String>,
     entries: Vec<ModEntry>,
@@ -318,6 +322,19 @@ fn owned_config(bytes: &[u8]) -> bool {
     bytes.starts_with(&marker)
 }
 
+fn compatible_vfs(bundle: &Path, l: &Layout, dest: &Path) -> Result<bool> {
+    Ok(dest == l.plugins.join("vise-vfs.asi")
+        && runtime_compat::classify(bundle, &read_small(dest, 8 << 20)?)? == runtime_compat::Decision::Compatible)
+}
+
+fn known_runtime_upgrade(bundle: &Path, l: &Layout, dest: &Path) -> Result<bool> {
+    if dest == l.plugins.join("vise-vfs.asi") {
+        Ok(runtime_compat::classify(bundle, &read_small(dest, 8 << 20)?)? == runtime_compat::Decision::Upgrade)
+    } else {
+        known_texture_upgrade(bundle, l, dest)
+    }
+}
+
 fn known_texture_upgrade(bundle: &Path, l: &Layout, dest: &Path) -> Result<bool> {
     let original = bundle.join("vise-pristine-textures.asi");
     Ok(dest == l.plugins.join("vise-textures.asi")
@@ -348,6 +365,12 @@ fn inspect(game: &Path, runner: &Path, bundle: &Path) -> Result<Environment> {
     let l = layout(game, runner)?;
     let mut conflicts = Vec::new();
     let mut pending = Vec::new();
+    let mut automatic_upgrades = 0;
+    if let Err(error) = runtime_compat::policy(bundle) {
+        pending.push(format!(
+            "Bundled streaming dependency policy unavailable: {error}. Rebuild the mod tools before importing models."
+        ));
+    }
     for (source, dest) in runtime_files(bundle, &l)? {
         if !source.is_file() {
             pending.push(format!("{}: bundled runtime file unavailable (possibly quarantined). Imports are locked; revert controls remain available.", source.display()));
@@ -360,9 +383,13 @@ fn inspect(game: &Path, runner: &Path, bundle: &Path) -> Result<Environment> {
                 continue;
             }
         } {
-            if known_texture_upgrade(bundle, &l, &dest).unwrap_or(false) {
+            if compatible_vfs(bundle, &l, &dest).unwrap_or(false) {
+                continue;
+            }
+            if known_runtime_upgrade(bundle, &l, &dest).unwrap_or(false) {
+                automatic_upgrades += 1;
                 pending.push(format!(
-                    "{}: update known VISE texture plugin (original retained)",
+                    "{}: update known VISE runtime plugin automatically on import (original retained)",
                     dest.display()
                 ));
                 continue;
@@ -430,6 +457,7 @@ fn inspect(game: &Path, runner: &Path, bundle: &Path) -> Result<Environment> {
         log,
         log_exists,
         ready: pending.is_empty() && conflicts.is_empty(),
+        can_auto_setup: !pending.is_empty() && pending.len() == automatic_upgrades && conflicts.is_empty(),
         conflicts,
         pending,
         entries,
@@ -464,16 +492,24 @@ fn setup(game: &Path, runner: &Path, bundle: &Path) -> Result<Environment> {
                 copy_new(&source, &dest)?;
                 created.push(dest);
             } else if read_small(&source, 8 << 20)? != read_small(&dest, 8 << 20)? {
-                ensure!(known_texture_upgrade(bundle, &l, &dest)?, "Loader changed during setup");
+                if compatible_vfs(bundle, &l, &dest)? {
+                    continue;
+                }
+                ensure!(known_runtime_upgrade(bundle, &l, &dest)?, "Loader changed during setup");
                 let bytes = read_small(&dest, 8 << 20)?;
-                let backup = child(
-                    &l.plugins,
-                    Path::new(".openvi-backup/vise-textures.asi.openvi-original"),
-                )?;
+                let backup_name = if dest == l.plugins.join("vise-vfs.asi") {
+                    format!(
+                        ".openvi-backup/vise-vfs.asi-{}.openvi-original",
+                        &runtime_compat::fingerprint(&bytes)[..16]
+                    )
+                } else {
+                    ".openvi-backup/vise-textures.asi.openvi-original".to_owned()
+                };
+                let backup = child(&l.plugins, Path::new(&backup_name))?;
                 if backup.exists() {
                     ensure!(
                         read_small(&backup, 8 << 20)? == bytes,
-                        "Original texture plugin backup differs; retained unchanged"
+                        "Original runtime plugin backup differs; retained unchanged"
                     );
                 } else {
                     copy_new(&dest, &backup)?;
@@ -553,6 +589,15 @@ fn validate_asset(source: &Path) -> Result<()> {
             "Drawable resource version must be 0xB1 for the supported GTA VI build; this replacement was not enabled"
         );
     }
+    if Path::new(filename)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zft"))
+    {
+        ensure!(
+            version & 0xff == 0x62,
+            "Vehicle fragment resource version must be 0x62 for the supported GTA VI build; this replacement was not enabled"
+        );
+    }
     let expected = 16 + u64::from(sys & 0x7fff_fff0) + u64::from(gfx & 0xffff_fff0);
     ensure!(
         expected > 16 && fs::metadata(source)?.len() == expected,
@@ -606,7 +651,7 @@ fn import_file_named(
     target: Option<&str>,
     bundle: &Path,
 ) -> Result<Environment> {
-    let info = inspect(game, runner, bundle)?;
+    let info = prepare_import_runtime(game, runner, bundle)?;
     ensure!(info.ready, "Set up the mod runtime and resolve loader conflicts first");
     let l = layout(game, runner)?;
     let _lock = workspace_lock(&l)?;
@@ -683,7 +728,16 @@ fn import_file_named(
     inspect(game, runner, bundle)
 }
 
-/// Rebuild one exported static drawable, then use the existing reversible asset installer.
+fn prepare_import_runtime(game: &Path, runner: &Path, bundle: &Path) -> Result<Environment> {
+    let info = inspect(game, runner, bundle)?;
+    if info.can_auto_setup {
+        setup(game, runner, bundle)
+    } else {
+        Ok(info)
+    }
+}
+
+/// Rebuild a drawable or original-rig vehicle, then use the reversible stream installer.
 #[allow(clippy::too_many_arguments)]
 fn import_model(
     game: &Path,
@@ -692,6 +746,7 @@ fn import_model(
     target: &str,
     target_path: Option<&str>,
     member: Option<&str>,
+    keep_shading: bool,
     work: &Path,
     bundle: &Path,
 ) -> Result<Environment> {
@@ -700,7 +755,10 @@ fn import_model(
         "Choose an original model to replace"
     );
     plain_path(source)?;
-    ensure!(inspect(game, runner, bundle)?.ready, "Set up the mod runtime first");
+    ensure!(
+        prepare_import_runtime(game, runner, bundle)?.ready,
+        "Set up the mod runtime first"
+    );
     let (archive, archive_id, offset, selected_member) = if let Some(path) = target_path {
         let (archive, offset) = path.rsplit_once('#').context("Invalid original resource path")?;
         let located = crate::fs::locate(game, Path::new(archive))?;
@@ -768,6 +826,9 @@ fn import_model(
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
+    }
+    if !keep_shading {
+        command.arg("--import-normal-edits");
     }
     let result = command.output().context("Running the bundled model converter")?;
     ensure!(
@@ -1041,6 +1102,306 @@ pub fn mod_runners() -> Vec<PathBuf> {
 pub async fn mod_environment(app: AppHandle, game: PathBuf, runner: PathBuf) -> Result<Environment, String> {
     command(app, false, move |bundle| inspect(&game, &runner, bundle)).await
 }
+
+/// Descriptions never take the mod-management or preview worker locks.
+fn descriptions(
+    game: &Path,
+    runner: &Path,
+    work: &Path,
+    indexed: bool,
+    cancelled: impl Fn() -> bool + Sync,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
+    use openvi_formats::mod_preview as preview;
+    use std::collections::{BTreeMap, BTreeSet};
+    let layout = layout(game, runner)?;
+    let catalog = catalog(&layout)?;
+    let mut hashes = BTreeMap::new();
+    for entry in catalog.entries.iter().filter(|e| e.kind == "texture") {
+        let read = || -> Result<u64> {
+            let mut head = [0; 24];
+            fs::File::open(managed(&layout, entry)?)?.read_exact(&mut head)?;
+            ensure!(
+                &head[..4] == b"DGTX" && u32::from_le_bytes(head[4..8].try_into()?) == 2,
+                "Unsupported texture metadata"
+            );
+            Ok(u64::from_le_bytes(head[16..24].try_into()?))
+        };
+        if let Ok(hash) = read() {
+            hashes.insert(entry.id.clone(), hash);
+        }
+    }
+    let wanted: BTreeSet<_> = hashes.values().copied().collect();
+    let mut users = BTreeMap::<u64, BTreeSet<String>>::new();
+    for entry in catalog.entries.iter().filter(|e| e.kind == "asset") {
+        ensure!(!cancelled(), "Description request changed");
+        if let Ok(path) = managed(&layout, entry)
+            && let Ok(r) = preview::resource(&path)
+        {
+            for (hash, names) in preview::texture_owners(&r) {
+                if wanted.contains(&hash) {
+                    users.entry(hash).or_default().extend(names);
+                }
+            }
+        }
+    }
+    let remaining = wanted.difference(&users.keys().copied().collect()).copied().collect();
+    if indexed && let Ok(found) = preview::indexed_texture_owners(game, work, &remaining, &cancelled) {
+        for (hash, names) in found {
+            users.entry(hash).or_default().extend(names);
+        }
+    }
+    Ok(hashes
+        .into_iter()
+        .map(|(id, hash)| {
+            (
+                id,
+                users
+                    .get(&hash)
+                    .map(|names| names.iter().take(3).cloned().collect())
+                    .unwrap_or_default(),
+            )
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn mod_descriptions(
+    app: AppHandle,
+    game: PathBuf,
+    runner: PathBuf,
+    indexed: bool,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    static WORK: Mutex<()> = Mutex::new(());
+    let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    let game = crate::index::canonical_root(&game)?;
+    let work = crate::index::work_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = WORK
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Description worker was interrupted"))?;
+        descriptions(&game, &runner, &work, indexed, || {
+            GENERATION.load(Ordering::Relaxed) != generation
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModPreview {
+    title: String,
+    enabled: bool,
+    choices: Vec<openvi_formats::mod_preview::Choice>,
+    selected: Option<String>,
+    path: Option<PathBuf>,
+    image: Option<PathBuf>,
+    width: Option<u32>,
+    height: Option<u32>,
+    text: Option<String>,
+    warnings: Vec<String>,
+}
+
+/// Read only catalog-managed files; selection keys never supply arbitrary paths.
+fn preview_mod(
+    game: &Path,
+    runner: &Path,
+    id: &str,
+    selection: Option<&str>,
+    work: &Path,
+    cancelled: impl Fn() -> bool + Sync,
+) -> Result<ModPreview> {
+    use openvi_formats::mod_preview as preview;
+    let layout = layout(game, runner)?;
+    let catalog = catalog(&layout)?;
+    let entry = catalog
+        .entries
+        .iter()
+        .find(|e| e.id == id)
+        .context("Import is no longer in the catalog")?;
+    let source = managed(&layout, entry)?;
+    ensure!(source.is_file(), "Imported file is missing");
+    let out = work.join("mod-previews").join(stamp());
+    fs::create_dir_all(&out)?;
+    let mut result = ModPreview {
+        title: entry.name.clone(),
+        enabled: entry.enabled,
+        choices: Vec::new(),
+        selected: None,
+        path: None,
+        image: None,
+        width: None,
+        height: None,
+        text: None,
+        warnings: Vec::new(),
+    };
+    if entry.kind == "script" {
+        let b = read_small(&source, 2 << 20)?;
+        result.text = Some(String::from_utf8(b).context("Imported script is not UTF-8")?);
+        return Ok(result);
+    }
+    let mut textures = Vec::new();
+    for other in catalog
+        .entries
+        .iter()
+        .filter(|e| e.kind == "texture" && e.enabled && e.id != id)
+    {
+        match preview::texture(&managed(&layout, other)?, &out.join("textures")) {
+            Ok(t) => textures.push(t),
+            Err(e) => result
+                .warnings
+                .push(format!("{} could not be applied: {e:#}", other.name)),
+        }
+    }
+    if entry.kind == "texture" {
+        let t = preview::texture(&source, &out.join("textures"))?;
+        result.image = Some(t.image.clone());
+        result.width = Some(t.width);
+        result.height = Some(t.height);
+        let hash = t.hash;
+        textures.retain(|x| x.hash != hash);
+        textures.push(t);
+        let mut native_choices = Vec::new();
+        for asset in catalog.entries.iter().filter(|e| e.kind == "asset" && e.enabled) {
+            let path = managed(&layout, asset)?;
+            let Ok(r) = preview::resource(&path) else { continue };
+            let Ok(choices) = preview::choices(&r) else { continue };
+            for mut choice in choices {
+                if preview::uses_texture(&r, choice.member.as_deref(), hash).unwrap_or(false) {
+                    choice.key = format!("native:{}:{}", asset.id, choice.key);
+                    choice.name = format!("{} · {}", asset.name, choice.name);
+                    native_choices.push((choice, path.clone()));
+                }
+            }
+        }
+        result.choices = native_choices.iter().map(|(c, _)| c.clone()).collect();
+        if result.choices.is_empty() {
+            result.choices = preview::texture_models(game, work, hash, &cancelled)?;
+        }
+        let choice = if let Some(key) = selection {
+            result
+                .choices
+                .iter()
+                .find(|c| c.key == key)
+                .context("Preview model is no longer available")?
+        } else {
+            match result.choices.first() {
+                Some(c) => c,
+                None => {
+                    result.warnings.push(
+                        "No matching model was found in the indexed archives. The imported texture is shown below."
+                            .into(),
+                    );
+                    return Ok(result);
+                }
+            }
+        };
+        result.selected = Some(choice.key.clone());
+        let folder = out.join("selected");
+        let (original, file) = if let Some((_, path)) = native_choices.iter().find(|(c, _)| c.key == choice.key) {
+            let (file, warnings) = preview::native_model(game, work, path, choice, &folder)?;
+            result.warnings.extend(warnings);
+            let original = if folder.join("source-model.json").is_file() {
+                let manifest: serde_json::Value = serde_json::from_slice(&fs::read(folder.join("source-model.json"))?)?;
+                Some(PathBuf::from(
+                    manifest["source"].as_str().context("Missing original preview source")?,
+                ))
+            } else {
+                None
+            };
+            (original, file)
+        } else {
+            let (original, file) = preview::original_model(game, work, choice, &folder)?;
+            (Some(original), file)
+        };
+        let applied = if let Some(original) = original {
+            preview::overlay(&original, &file, &textures)?
+        } else {
+            Vec::new()
+        };
+        if !applied.contains(&hash) {
+            result.warnings.push("This model uses the texture in a shader slot that OpenVI does not display directly. Choose Show texture to inspect the imported image.".into());
+        }
+        result.path = Some(file);
+    } else {
+        let r = match preview::resource(&source) {
+            Ok(r) => r,
+            Err(_) => {
+                let bytes = read_small(&source, 256 << 20)?;
+                result.text = Some(serde_json::to_string_pretty(
+                    &serde_json::json!({"file":entry.name,"bytes":bytes.len(),"header":bytes.iter().take(32).map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(" "),"note":"This native asset has no 3D preview."}),
+                )?);
+                return Ok(result);
+            }
+        };
+        result.choices = preview::choices(&r)?;
+        let hint = entry
+            .detail
+            .split("member ")
+            .nth(1)
+            .and_then(|s| s.split(|c: char| c == ';' || c.is_whitespace()).next());
+        let choice = if let Some(key) = selection {
+            result
+                .choices
+                .iter()
+                .find(|c| c.key == key)
+                .context("Selected LOD or member is no longer available")?
+        } else {
+            result
+                .choices
+                .iter()
+                .find(|c| c.member.as_deref() == hint && hint.is_some())
+                .unwrap_or(&result.choices[0])
+        };
+        result.selected = Some(choice.key.clone());
+        let folder = out.join("selected");
+        let (file, warnings) = preview::native_model(game, work, &source, choice, &folder)?;
+        result.warnings.extend(warnings);
+        if folder.join("source-model.json").is_file() {
+            let manifest: serde_json::Value = serde_json::from_slice(&fs::read(folder.join("source-model.json"))?)?;
+            let original = PathBuf::from(manifest["source"].as_str().context("Missing preview source")?);
+            preview::overlay(&original, &file, &textures)?;
+        }
+        result.path = Some(file);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn mod_preview(
+    app: AppHandle,
+    game: PathBuf,
+    runner: PathBuf,
+    id: String,
+    selection: Option<String>,
+) -> Result<ModPreview, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    // Serialize expensive previews without holding the Mods state/write lock.
+    // Stale queued clicks skip their work as soon as they reach this worker.
+    static PREVIEW_WORK: Mutex<()> = Mutex::new(());
+    let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    let game = crate::index::canonical_root(&game)?;
+    let work = crate::index::work_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = PREVIEW_WORK
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Preview worker was interrupted"))?;
+        ensure!(
+            GENERATION.load(Ordering::Relaxed) == generation,
+            "Preview selection changed"
+        );
+        preview_mod(&game, &runner, &id, selection.as_deref(), &work, || {
+            GENERATION.load(Ordering::Relaxed) != generation
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
 #[tauri::command]
 pub async fn mod_setup(app: AppHandle, game: PathBuf, runner: PathBuf) -> Result<Environment, String> {
     command(app, true, move |bundle| {
@@ -1057,6 +1418,8 @@ pub async fn mod_smoke_test(app: AppHandle, game: PathBuf, runner: PathBuf) -> R
     })
     .await
 }
+// Tauri binds each named invoke argument at this command boundary.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn mod_import(
     app: AppHandle,
@@ -1066,12 +1429,13 @@ pub async fn mod_import(
     target: Option<String>,
     target_path: Option<String>,
     member: Option<String>,
+    keep_shading: Option<bool>,
 ) -> Result<Environment, String> {
     let work = crate::index::work_dir(&app)?;
     command(app, true, move |bundle| {
         game_closed()?;
         if source.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb") || e.eq_ignore_ascii_case("gltf")) {
-            import_model(&game, &runner, &source, target.as_deref().context("Open the original model and choose Import for a GLB/glTF replacement; add-on registration is not implemented yet")?, target_path.as_deref(), member.as_deref(), &work, bundle)
+            import_model(&game, &runner, &source, target.as_deref().context("Open the original model and choose Import for a GLB/glTF replacement; add-on registration is not implemented yet")?, target_path.as_deref(), member.as_deref(), keep_shading.unwrap_or(true), &work, bundle)
         } else {
             ensure!(member.is_none(), "Choose an edited GLB/glTF to replace a grouped member; raw files cannot target one member");
             import_file_named(&game, &runner, &source, target.as_deref(), bundle)
@@ -1214,6 +1578,46 @@ impl Drop for TextureScratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabled_script_preview_is_read_only_and_cannot_open_an_arbitrary_path() {
+        let f = Fixture::new();
+        setup(&f.game, &f.runner, &f.bundle).unwrap();
+        let l = layout(&f.game, &f.runner).unwrap();
+        fs::create_dir_all(&l.scripts).unwrap();
+        let source = l.scripts.join("openvi_preview_test.luau");
+        let bytes = b"print('preview only')";
+        fs::write(&source, bytes).unwrap();
+        let entry = ModEntry {
+            id: "preview-test".into(),
+            name: "preview-test.luau".into(),
+            relative: source.strip_prefix(&l.root).unwrap().to_owned(),
+            kind: "script".into(),
+            detail: String::new(),
+            enabled: true,
+            size: bytes.len() as u64,
+        };
+        save_catalog(
+            &l,
+            &Catalog {
+                version: 1,
+                entries: vec![entry],
+            },
+        )
+        .unwrap();
+        change_to(&f.game, &f.runner, "preview-test", false, Some(false), &f.bundle).unwrap();
+        let before = fs::read(catalog_path(&l)).unwrap();
+        let work = f.root.join("preview-work");
+        let preview = preview_mod(&f.game, &f.runner, "preview-test", None, &work, || false).unwrap();
+        assert!(!preview.enabled);
+        assert_eq!(preview.text.as_deref(), Some("print('preview only')"));
+        assert!(!source.exists());
+        assert_eq!(
+            fs::read(managed(&l, &catalog(&l).unwrap().entries[0]).unwrap()).unwrap(),
+            bytes
+        );
+        assert_eq!(fs::read(catalog_path(&l)).unwrap(), before);
+        assert!(preview_mod(&f.game, &f.runner, "../../game/secret", None, &work, || false).is_err());
+    }
     struct Fixture {
         root: PathBuf,
         game: PathBuf,
@@ -1221,6 +1625,20 @@ mod tests {
         bundle: PathBuf,
     }
     impl Fixture {
+        fn vfs_policy(&self, compatible: &[&[u8]], upgrades: &[&[u8]]) {
+            let source = fs::read(self.bundle.join("vise/plugins/vise-vfs.asi")).unwrap();
+            fs::write(
+                self.bundle.join("vfs-runtime.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "schemaVersion":1,"stockDependencyVersion":1,"bundledSha256":runtime_compat::fingerprint(&source),
+                    "compatibleSha256":compatible.iter().map(|v| runtime_compat::fingerprint(v)).collect::<Vec<_>>(),
+                    "upgradeSha256":upgrades.iter().map(|v| runtime_compat::fingerprint(v)).collect::<Vec<_>>()
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+
         fn new() -> Self {
             let root = std::env::temp_dir().join(format!("openvi-mods-{}", stamp()));
             let game = root.join("game");
@@ -1234,12 +1652,14 @@ mod tests {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, name).unwrap();
             }
-            Self {
+            let fixture = Self {
                 root,
                 game,
                 runner,
                 bundle,
-            }
+            };
+            fixture.vfs_policy(&[], &[]);
+            fixture
         }
     }
     impl Drop for Fixture {
@@ -1247,6 +1667,64 @@ mod tests {
             let _ = fs::remove_dir_all(&self.root);
         }
     }
+    #[test]
+    fn model_import_automatically_updates_only_an_approved_vfs_and_retains_backup() {
+        let f = Fixture::new();
+        setup(&f.game, &f.runner, &f.bundle).unwrap();
+        let old = b"known older streaming plugin";
+        f.vfs_policy(&[], &[old]);
+        let l = layout(&f.game, &f.runner).unwrap();
+        let native = l.plugins.join("vise-vfs.asi");
+        fs::write(&native, old).unwrap();
+        let before = inspect(&f.game, &f.runner, &f.bundle).unwrap();
+        assert!(!before.ready && before.can_auto_setup && before.conflicts.is_empty());
+        fs::write(l.mods.join("unrelated-mod.txt"), b"retain").unwrap();
+        let result = prepare_import_runtime(&f.game, &f.runner, &f.bundle).unwrap();
+        assert!(result.ready && !result.can_auto_setup);
+        assert_eq!(
+            fs::read(&native).unwrap(),
+            fs::read(f.bundle.join("vise/plugins/vise-vfs.asi")).unwrap()
+        );
+        let backup = l.plugins.join(format!(
+            ".openvi-backup/vise-vfs.asi-{}.openvi-original",
+            &runtime_compat::fingerprint(old)[..16]
+        ));
+        assert_eq!(fs::read(backup).unwrap(), old);
+        assert_eq!(fs::read(l.mods.join("unrelated-mod.txt")).unwrap(), b"retain");
+    }
+
+    #[test]
+    fn game_verified_compatible_vfs_is_accepted_without_replacing_it() {
+        let f = Fixture::new();
+        setup(&f.game, &f.runner, &f.bundle).unwrap();
+        let working = b"game verified streaming plugin";
+        f.vfs_policy(&[working], &[]);
+        let native = layout(&f.game, &f.runner).unwrap().plugins.join("vise-vfs.asi");
+        fs::write(&native, working).unwrap();
+        assert!(prepare_import_runtime(&f.game, &f.runner, &f.bundle).unwrap().ready);
+        assert!(setup(&f.game, &f.runner, &f.bundle).unwrap().ready);
+        assert_eq!(fs::read(&native).unwrap(), working);
+    }
+
+    #[test]
+    fn automatic_import_never_overwrites_foreign_vfs_or_accepts_stale_policy() {
+        let f = Fixture::new();
+        setup(&f.game, &f.runner, &f.bundle).unwrap();
+        let native = layout(&f.game, &f.runner).unwrap().plugins.join("vise-vfs.asi");
+        fs::write(&native, b"unrelated loader").unwrap();
+        let info = prepare_import_runtime(&f.game, &f.runner, &f.bundle).unwrap();
+        assert!(!info.ready && !info.can_auto_setup && !info.conflicts.is_empty());
+        assert_eq!(fs::read(&native).unwrap(), b"unrelated loader");
+        fs::write(
+            f.bundle.join("vise/plugins/vise-vfs.asi"),
+            b"changed after policy was verified",
+        )
+        .unwrap();
+        let info = inspect(&f.game, &f.runner, &f.bundle).unwrap();
+        assert!(!info.ready && !info.can_auto_setup);
+        assert!(info.pending.iter().any(|message| message.contains("policy")));
+    }
+
     #[test]
     fn setup_reuses_folders_and_never_overwrites_existing_loader() {
         let f = Fixture::new();
@@ -1376,6 +1854,29 @@ mod tests {
             size: 1,
         };
         assert!(managed(&l, &entry).is_err());
+    }
+
+    #[test]
+    fn fragment_import_rejects_static_header_even_with_matching_size() {
+        let f = Fixture::new();
+        let source = f.root.join("vehicle.zft");
+        let mut bytes = b"RSC8\xb1\x1f\0\0".to_vec();
+        bytes.extend(27_u32.to_le_bytes());
+        bytes.extend(17_u32.to_le_bytes());
+        bytes.extend([0; 32]);
+        fs::write(&source, &bytes).unwrap();
+        assert!(validate_asset(&source).is_err());
+        bytes[4] = 0x62;
+        bytes[8] = 22;
+        bytes[12] = 18;
+        fs::write(&source, &bytes).unwrap();
+        assert!(validate_asset(&source).is_ok());
+        let disabled = f.root.join("vehicle.zft.openvi-disabled");
+        fs::write(&disabled, &bytes).unwrap();
+        assert!(validate_asset(&disabled).is_ok());
+        let drawable = f.root.join("wrong.zdr");
+        fs::write(&drawable, &bytes).unwrap();
+        assert!(validate_asset(&drawable).is_err());
     }
     #[test]
     fn native_import_refuses_duplicate_stream_mod_and_bad_section_lengths() {

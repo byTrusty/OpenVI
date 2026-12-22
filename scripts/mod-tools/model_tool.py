@@ -172,14 +172,19 @@ def compile_vertex(system, graphics, vb, primitive):
         channels.append((matches[0], semantic, width, offset))
     if not channels or {slot for slot, _, _, _ in channels} != {i for i, word in enumerate(header) if word}:
         raise ValueError("Original vertex declaration is incomplete")
+    from model_skin import encode_influences, source_indices
+    payloads.update(encode_influences(attrs, header, channels))
+    explicit = source_indices(attrs, old_count) if '_OPENVI_JOINTS' in attrs else None
     new_decl = bytearray(system[decl:decl + 320])
     result = bytearray(blob[:128])
     result[96:128] = quant
     for slot, semantic, width, offset in sorted(channels, key=lambda x: x[3]):
         raw = payloads.get(slot)
         if raw is None:
-            raw = transferred(blob[offset:offset + old_count * width], old_count, width,
-                              mapping, distances, f"{primitive['name']} stream {slot}")
+            original = blob[offset:offset + old_count * width]
+            raw = (np.frombuffer(original, dtype=np.uint8).reshape(old_count, width)[explicit].tobytes()
+                   if explicit is not None else transferred(original, old_count, width,
+                       mapping, distances, f"{primitive['name']} stream {slot}"))
         if len(raw) != width * count:
             raise ValueError("Encoded vertex stream has the wrong size")
         at = append(result, raw, 4)
@@ -198,24 +203,29 @@ def write_box(system, at, low, high):
     struct.pack_into("<8f", system, at, *low, float(low[0]), *high, float(high[0]))
 
 
-def replace(source, template, metadata, output):
+def replace(source, template, metadata, output, *, preserve_shading=True):
     output = pathlib.Path(output)
     if output.exists():
         raise ValueError("Output already exists")
     data = read_file(template)
-    if data[:8] != b"RSC8\xb1\x1f\0\0":
-        raise ValueError("Expected a stored static drawable template")
+    info = json.loads(read_file(metadata))
+    vehicle = info.get('tag') == 'ft' and bool(info.get('skeleton'))
+    version = 0x62 if vehicle else 0xb1
+    if data[:8] != b"RSC8" + bytes((version, 0x1f, 0, 0)):
+        raise ValueError("Template resource version does not match its native model type")
     s, g = struct.unpack_from("<II", data, 8)
     sizes = s & ~15, g & ~15
-    if s & 15 != 11 or g & 15 != 1 or len(data) != 16 + sum(sizes):
+    if ((s & 15) << 4 | (g & 15)) != version or len(data) != 16 + sum(sizes):
         raise ValueError("Invalid template section lengths")
     system = bytearray(data[16:16 + sizes[0]])
     original_graphics = bytes(data[16 + sizes[0]:])
     graphics = bytearray(original_graphics)
-    info = json.loads(read_file(metadata))
-    if info.get("skeleton") or info.get("members"):
+    if (info.get("skeleton") and not vehicle) or info.get("members"):
         raise ValueError("Only standalone static drawables are currently supported")
-    primitives = Scene(source).primitives()
+    scene = Scene(source, native_skeleton=info['skeleton'] if vehicle else None)
+    primitives = scene.primitives()
+    from model_skin import patch_skeleton
+    bone_changes = patch_skeleton(system, info, scene.bone_transforms) if vehicle else []
     geometries = info["geometries"]
     buffers = info["buffers"]
     by_offset = {buffers[geo["vertex_buffer"]]["gfx_off"]: (i, geo) for i, geo in enumerate(geometries)}
@@ -255,9 +265,10 @@ def replace(source, template, metadata, output):
         holder = sp(system, record + 64, 16)
         if sp(system, record + 8) != vb or sp(system, holder) != ib:
             raise ValueError("Geometry ownership does not match its original buffers")
+        keep_original_surface = (preserve_shading and unchanged(baseline[gi], primitive, preserve_shading=True))
         primitive = {**primitive, "attributes": restore_mask_colors(baseline[gi], primitive["attributes"])}
         selected[gi] = primitive
-        if unchanged(baseline[gi], primitive):
+        if keep_original_surface or unchanged(baseline[gi], primitive):
             checks.append({"record": geo["record_off"], "shader": native_shader, "preserved": True})
             continue
         decl = sp(system, vb + 64, 320)
@@ -287,7 +298,12 @@ def replace(source, template, metadata, output):
                        "uvs": [primitive["attributes"][key].tolist() for key in sorted(primitive["attributes"])
                                if key.startswith("TEXCOORD_")],
                        "colors": [np.rint(primitive["attributes"][key] * 255).astype(int).tolist()
-                                  if key in primitive["attributes"] else None for key in ("_COLOR0", "_COLOR1")]})
+                                  if key in primitive["attributes"] else None for key in ("_COLOR0", "_COLOR1")],
+                       "joints": primitive['attributes']['_OPENVI_JOINTS'].astype(int).tolist()
+                                  if '_OPENVI_JOINTS' in primitive['attributes'] else None,
+                       "weights": skin_weights(primitive['attributes']),
+                       "source_indices": primitive['attributes']['_OPENVI_SOURCE_INDEX'][:, 0].astype(int).tolist()
+                                  if vehicle and '_OPENVI_SOURCE_INDEX' in primitive['attributes'] else None})
         finite = distances[np.isfinite(distances)]
         largest_shift = max(largest_shift, float(finite.max()) if len(finite) else 0)
     if len(selected) != len(geometries):
@@ -367,14 +383,15 @@ def replace(source, template, metadata, output):
     append(system, b"", 65536)
     system[page_map + 8] = 1
     system[page_map + 9] = 1
-    result = struct.pack("<4I", 0x38435352, 0x1fb1, len(system) | 11, len(graphics) | 1) + system + graphics
+    result = struct.pack("<4I", 0x38435352, 0x1f00 | version,
+                         len(system) | (version >> 4), len(graphics) | (version & 15)) + system + graphics
     if len(result) > 256 << 20:
         raise ValueError("Converted model exceeds 256 MiB")
     check_path = output.parent / "geometry-check.json"
     if check_path.exists():
         raise ValueError("Geometry check already exists")
     with check_path.open("x", encoding="utf-8") as f:
-        json.dump({"geometries": checks}, f, separators=(",", ":"), allow_nan=False)
+        json.dump({"geometries": checks, "skeleton": bone_changes}, f, separators=(",", ":"), allow_nan=False)
     with output.open("xb") as f:
         f.write(result)
     return {"meshes": len(selected), "vertices": sum(len(p["attributes"]["POSITION"]) for p in primitives),
@@ -382,6 +399,13 @@ def replace(source, template, metadata, output):
             "bytes": len(result), "rebuiltMeshes": len(changed), "preservedMeshes": len(selected) - len(changed),
             "streamingBoxes": streaming, "materials": "original native materials retained; compatible bindings verified",
             "collision": "original retained", "largestMatchedDisplacement": largest_shift}
+
+
+def skin_weights(attrs):
+    if '_OPENVI_WEIGHTS' not in attrs:return None
+    weights = attrs['_OPENVI_WEIGHTS'];rounded = np.rint(weights * 255).astype(int)
+    rounded[np.arange(len(rounded)), weights.argmax(axis=1)] += 255 - rounded.sum(axis=1)
+    return rounded.tolist()
 
 
 def main():
@@ -393,9 +417,10 @@ def main():
     parser.add_argument("--template", required=True, type=pathlib.Path)
     parser.add_argument("--metadata", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
+    parser.add_argument("--import-normal-edits", action="store_true", help="Rebuild deliberate normal-only shading edits on otherwise unchanged geometry")
     args = parser.parse_args()
     try:
-        print(json.dumps(replace(args.input, args.template, args.metadata, args.output)))
+        print(json.dumps(replace(args.input, args.template, args.metadata, args.output, preserve_shading=not args.import_normal_edits)))
     except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, OverflowError) as error:
         print(str(error), file=sys.stderr)
         raise SystemExit(1)

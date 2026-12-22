@@ -1,6 +1,6 @@
 [package]
 name = "openvi-formats"
-version = "0.32.15"
+version = "0.32.19"
 description = "OpenVI's formats adapter: the only caller of sixng-core"
 authors = ["Théo BIET"]
 license = "GPL-3.0-only"
@@ -17,13 +17,13 @@ rayon = "1"
 openvi-engine = { path = "../openvi-engine" }
 # Pinned to one commit: SixNG changes several times an hour. `default-features = false` drops libopus (and CMake).
 sixng-core = { git = "https://github.com/holdmysocks/SixNG", rev = "e46a7f81053ced73e253cb693bde383efe86aa3f", default-features = false }
-flate2 = { version = "1", optional = true }
+flate2 = "1"
 # PNG previews of decoded textures (the version and features sixng-core uses).
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
 # Synthetic archives for the tests of crates that use this one.
-fixtures = ["dep:flate2"]
+fixtures = []
 
 [dev-dependencies]
 flate2 = "1"

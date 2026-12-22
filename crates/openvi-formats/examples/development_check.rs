@@ -9,6 +9,19 @@ use sixng_core::ttpf::Ttpf;
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("mod-owners") if args.len() >= 4 => {
+            let r = openvi_formats::mod_preview::resource(Path::new(&args[2]))?;
+            let wanted: BTreeSet<_> = args[3..]
+                .iter()
+                .map(|v| u64::from_str_radix(v, 16))
+                .collect::<std::result::Result<_, _>>()?;
+            let owners: std::collections::BTreeMap<_, _> = openvi_formats::mod_preview::texture_owners(&r)
+                .into_iter()
+                .filter(|(h, _)| wanted.contains(h))
+                .map(|(h, names)| (format!("{h:016x}"), names))
+                .collect();
+            println!("{}", serde_json::to_string_pretty(&owners)?);
+        }
         Some("dgtex-preview") if args.len() == 5 => {
             let bytes = std::fs::read(&args[3])?;
             anyhow::ensure!(
@@ -83,6 +96,29 @@ fn main() -> Result<()> {
                 found.member.as_deref(),
             )?;
             println!("{}", serde_json::to_string(&target)?);
+        }
+        Some("mod-native-preview") if args.len() == 6 => {
+            let game = Path::new(&args[2]);
+            let work = Path::new(&args[3]);
+            let input = Path::new(&args[4]);
+            let out = Path::new(&args[5]);
+            let resource = openvi_formats::mod_preview::resource(input)?;
+            let choices = openvi_formats::mod_preview::choices(&resource)?;
+            for (i, choice) in choices.iter().enumerate() {
+                let (file, warnings) =
+                    openvi_formats::mod_preview::native_model(game, work, input, choice, &out.join(i.to_string()))?;
+                println!("{}: {} {:?}", choice.name, file.display(), warnings);
+            }
+        }
+        Some("mod-texture-preview") if args.len() == 4 => {
+            let texture = openvi_formats::mod_preview::texture(Path::new(&args[2]), Path::new(&args[3]))?;
+            println!(
+                "{:016x} {}x{} {}",
+                texture.hash,
+                texture.width,
+                texture.height,
+                texture.image.display()
+            );
         }
         Some("model-validate") if args.len() == 4 => {
             let (vertices, triangles) =

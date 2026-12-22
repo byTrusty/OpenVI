@@ -1,0 +1,12 @@
+VISE, letilav0, MIT. https://github.com/letilav0/VISE
+Source snapshot: 75aad76ce55bc0fd2bf06fa94116851e86f679d7.
+Stock dependency repair: upstream 9e52e7e6879fa2aa26853994fa360d0fae7181fe.
+ABI headers include/vise.h and vise.hpp: VISE v0.7.1, ABI 1.8 (compatible with the bundled host).
+MIT license retained in vendor/LICENSE. No game assets, executable excerpts or proprietary SDK files.
+OpenVI changes: retain stock dependency handles for native types 2/3/4, normalize the
+same 28-bit streaming index accepted by GetHandle, reject invalid source handles,
+and report hook installation and bounded metadata read diagnostics. Plugin version renamed.
+Regression checks cover tagged indices, foreign slots, invalid handles and host ABI lifecycle.
+Runtime was verified by the user with the warehouse retaining blue walls and Trusty's artwork
+at all distances after updating VODKA. This validates the tested combination, not causality
+of one individual loader change or all possible materials.

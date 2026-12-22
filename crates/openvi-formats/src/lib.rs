@@ -24,6 +24,7 @@ pub mod index_cache;
 pub mod map;
 pub mod material_export;
 pub mod metadata_names;
+pub mod mod_preview;
 pub mod model;
 pub mod model_group;
 pub mod model_import;

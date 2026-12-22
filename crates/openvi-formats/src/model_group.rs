@@ -40,7 +40,7 @@ fn material_textures(value: &mut Value, by: usize) {
         }
     }
 }
-fn read(path: &Path) -> Result<(Value, Vec<u8>)> {
+pub(crate) fn read(path: &Path) -> Result<(Value, Vec<u8>)> {
     let bytes = std::fs::read(path)?;
     let word = |at| -> Result<usize> {
         Ok(u32::from_le_bytes(bytes.get(at..at + 4).context("Truncated GLB")?.try_into()?) as usize)
@@ -57,7 +57,7 @@ fn read(path: &Path) -> Result<(Value, Vec<u8>)> {
     let doc = serde_json::from_slice(bytes.get(20..20 + length).context("Truncated JSON")?)?;
     Ok((doc, bytes.get(28 + length..).context("Truncated binary")?.to_vec()))
 }
-fn write(path: &Path, doc: &Value, binary: &[u8]) -> Result<()> {
+pub(crate) fn write(path: &Path, doc: &Value, binary: &[u8]) -> Result<()> {
     let mut json = serde_json::to_vec(doc)?;
     json.resize(json.len().next_multiple_of(4), b' ');
     let mut bytes = b"glTF".to_vec();

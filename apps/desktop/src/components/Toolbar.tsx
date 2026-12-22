@@ -65,7 +65,7 @@ export function ToolButton({
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-1.5 transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35 ${pressed ? 'bg-primary/15 text-primary ring-1 ring-primary/40' : 'text-foreground'}`}
     >
       <Icon className="size-4" />
       {children}
@@ -175,14 +175,12 @@ export function Toolbar(props: ToolbarProps) {
       </div>
       <ToolButton
         icon={props.editMode ? Package : Shield}
-        label={props.editMode ? 'Mods and imports (Edit Mode is on)' : 'Enter Edit Mode'}
+        label={props.editMode ? 'Edit Mode is on · Manage imports' : 'Enter Edit Mode'}
         pressed={props.editMode}
         disabled={!props.onMods}
         onClick={() => props.onMods?.()}
       >
-        <span className={props.editMode ? 'text-xs text-primary' : 'text-xs'}>
-          {props.editMode ? 'Mods' : 'Edit Mode'}
-        </span>
+        <span className={props.editMode ? 'text-xs text-primary' : 'text-xs'}>Edit Mode</span>
       </ToolButton>
       <ToolButton icon={CircleHelp} label="Help and shortcuts (F1)" onClick={props.onHelp} />
     </header>

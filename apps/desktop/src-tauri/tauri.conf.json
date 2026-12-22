@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "OpenVI",
-  "version": "0.32.15",
+  "version": "0.32.19",
   "identifier": "io.github.theobiet.openvi",
   "build": {
     "frontendDist": "../dist",

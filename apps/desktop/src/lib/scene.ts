@@ -577,6 +577,9 @@ export function mountScene(
       for (const material of [...unlit.values(), ...Object.values(replacements)]) material.dispose();
       grid?.dispose();
       renderer.dispose();
+      // A mod list can switch through many viewers before browser garbage collection.
+      // Release this canvas's graphics context as well as its GPU resources.
+      renderer.forceContextLoss();
       renderer.domElement.remove();
     },
   };

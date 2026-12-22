@@ -68,6 +68,14 @@ export const sectionGroups: { id: Section; label: string; hint: string; filter: 
   ],
 ];
 
+sectionGroups.push([
+  {
+    id: 'mods',
+    label: 'Mod Viewer',
+    hint: 'Preview your imported assets and texture replacements',
+    filter: 'Filter imported mods',
+  },
+]);
 export const sections = sectionGroups.flat();
 
 /** The key that opens a section: Ctrl and its rank (0 for the tenth, none after). */

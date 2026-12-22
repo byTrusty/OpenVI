@@ -22,6 +22,7 @@ import { LodsView } from './components/LodsView';
 import { MapView } from './components/MapView';
 import { MiningView } from './components/MiningView';
 import { ModsDialog } from './components/ModsDialog';
+import { ModsView } from './components/ModsView';
 import { OutfitEditor } from './components/OutfitEditor';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ScanPanel } from './components/ScanPanel';
@@ -59,6 +60,7 @@ import {
 import type { Interior } from './lib/map';
 import { mergeModelMembers } from './lib/memberSearch';
 import { findModel, modelMembers } from './lib/model';
+import type { ModSelection } from './lib/mods';
 import {
   type History,
   itemName,
@@ -109,9 +111,13 @@ export function App() {
     void invoke('mod_edit_mode', { enabled: false }).catch(() => {});
   }, [root]);
   async function changeEditMode(enabled: boolean) {
-    setEditMode(await invoke<boolean>('mod_edit_mode', { enabled }));
+    const next = await invoke<boolean>('mod_edit_mode', { enabled });
+    setEditMode(next);
+    if (!next && section === 'mods' && root) void go({ kind: 'list', path: root });
   }
   const [mods, setMods] = useState<ModTarget | null>(null);
+  const [modSelection, setModSelection] = useState<ModSelection | null>(null);
+  const [modRevision, setModRevision] = useState(0);
   useEffect(() => {
     function showImport(target: ModTarget) {
       if (editMode) setMods(target);
@@ -217,6 +223,7 @@ export function App() {
 
   /** Makes what `target` rests on ready; false when it could not be (or a later navigation won). */
   async function prepare(target: Place, select: string | null = null): Promise<boolean> {
+    if (target.kind === 'section' && target.section === 'mods' && !editMode) return false;
     const list = listOf(target);
     if (!root || list?.kind !== 'list') {
       // Nothing to list, but a scan under way must not bring its archive back over this place.
@@ -610,6 +617,17 @@ export function App() {
     if (!root) return null;
     const own = filters[id] ?? '';
     switch (id) {
+      case 'mods':
+        return editMode ? (
+          <ModsView
+            game={root}
+            filter={own}
+            requested={modSelection}
+            revision={modRevision}
+            editMode={editMode}
+            onManage={() => setMods({})}
+          />
+        ) : null;
       case 'vehicles':
         return (
           <VehiclesView
@@ -738,7 +756,7 @@ export function App() {
           editMode={editMode}
           onMods={root ? () => (editMode ? setMods({}) : setEditPrompt({})) : null}
         />
-        {root && <SectionTabs current={section} onSelect={openSection} />}
+        {root && <SectionTabs current={section} onSelect={openSection} editMode={editMode} />}
         {root && listing && rootCrumb && place ? (
           <div className="flex min-h-0 flex-1">
             {/* The folder tree belongs to the explorer; the sections take the whole width. */}
@@ -853,7 +871,16 @@ export function App() {
             initialNormal={mods.normal}
             initialModel={mods.model}
             modelSource={mods.modelSource}
-            onClose={() => setMods(null)}
+            onPreview={(selection) => {
+              setModSelection(selection);
+              setModRevision((value) => value + 1);
+              setMods(null);
+              openSection('mods');
+            }}
+            onClose={() => {
+              setMods(null);
+              setModRevision((value) => value + 1);
+            }}
           />
         )}
         {help && <HelpDialog root={root} onClose={() => setHelp(false)} />}

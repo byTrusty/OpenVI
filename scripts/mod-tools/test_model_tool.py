@@ -210,6 +210,33 @@ class ModelTests(unittest.TestCase):
         np.testing.assert_array_equal(restored[:3], actual)
         np.testing.assert_array_equal(restored[3], [2, 2, 2])
 
+    def test_preserve_shading_requires_original_topology_uvs_and_positions(self):
+        attrs = {"POSITION": np.array([(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)]),
+                 "NORMAL": np.array([(0., 0., 1.)] * 3),
+                 "TEXCOORD_0": np.array([(0., 0.), (1., 0.), (0., 1.)]),
+                 "_COLOR0": np.array([(1., 0., 0., 1.)] * 3)}
+        baseline = {"positions": attrs["POSITION"].tolist(), "normals": attrs["NORMAL"].tolist(),
+                    "uvs": [(3, attrs["TEXCOORD_0"].tolist())], "colors": [[255, 0, 0, 255]] * 3,
+                    "indices": [0, 1, 2]}
+        changed = {k:v.copy() for k,v in attrs.items()}
+        changed["NORMAL"][:] = (0., 1., 0.)
+        changed["_COLOR0"][:] = (.3, .2, .8, 1.)
+        primitive = {"attributes":changed,"indices":np.array([0, 1, 2])}
+        self.assertTrue(unchanged(baseline, primitive, preserve_shading=True))
+        self.assertFalse(unchanged(baseline, primitive))
+        for key in ("POSITION", "TEXCOORD_0"):
+            edited = {k:v.copy() for k,v in changed.items()}; edited[key][0,0] += .1
+            self.assertFalse(unchanged(baseline, {**primitive,"attributes":edited}, preserve_shading=True))
+        self.assertFalse(unchanged(baseline, {**primitive,"indices":np.array([0, 2, 1])}, preserve_shading=True))
+
+    def test_exact_vertex_identity_wins_over_a_different_nearby_vertex(self):
+        points = np.array([(0., 0., 0.), (.00001, 0., 0.), (0., 1., 0.)])
+        baseline = {"positions": points.tolist(), "uvs": [], "indices": [0, 1, 2]}
+        original = {"attributes": {"POSITION": points.copy()}, "indices": np.array([0, 1, 2])}
+        self.assertTrue(unchanged(baseline, original))
+        uncertain = points.copy(); uncertain[:2,0] = .000005
+        self.assertFalse(unchanged(baseline, {**original,"attributes":{"POSITION":uncertain}}))
+
     def test_blender_color_storage_does_not_change_native_palette_bytes(self):
         colors = [[255, 9, 117, 100], [255, 51, 243, 255]]
         encoded = blender_byte_color_roundtrip(colors)

@@ -3,7 +3,15 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, RefreshCw, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { type ModEnvironment, type ModelImportSource, modEnvironment, modRunnerKey } from '../lib/mods';
+import {
+  type ModEnvironment,
+  type ModelImportSource,
+  type ModSelection,
+  modEnvironment,
+  modRunnerKey,
+} from '../lib/mods';
+import { useModDescriptions } from '../lib/useModDescriptions';
+import { ModCard } from './ModCard';
 
 export function ModsDialog({
   game,
@@ -13,6 +21,7 @@ export function ModsDialog({
   initialNormal = false,
   initialModel = '',
   modelSource,
+  onPreview,
   onClose,
 }: {
   game: string;
@@ -22,6 +31,7 @@ export function ModsDialog({
   initialNormal?: boolean;
   initialModel?: string;
   modelSource?: ModelImportSource;
+  onPreview: (selection: ModSelection) => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -29,12 +39,14 @@ export function ModsDialog({
   const [environment, setEnvironment] = useState<ModEnvironment | null>(null);
   const [key, setKey] = useState(initialKey);
   const [normal, setNormal] = useState(initialNormal);
+  const [keepShading, setKeepShading] = useState(true);
   const [add, setAdd] = useState(false);
   const [model, setModel] = useState(initialModel);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const assets = useModDescriptions(game, runner, environment?.entries);
 
   async function changeMode(enabled: boolean) {
     setBusy(true);
@@ -123,6 +135,7 @@ export function ModsDialog({
           target: model || null,
           targetPath: model ? modelSource?.path : null,
           member: model ? modelSource?.member : null,
+          keepShading,
         }),
       model
         ? 'Replacement installed in Mods. Restart the game to test it. Disable or remove this asset below to restore the original.'
@@ -147,6 +160,12 @@ export function ModsDialog({
         }),
       'Texture imported with the original properties. Restart the game and check vise.log for applied texture changes.',
     );
+  }
+  let setupMessage = 'VISE setup needs attention.';
+  if (environment?.ready) {
+    setupMessage = 'VISE files and game-folder connection match this build. Test each imported asset in-game.';
+  } else if (environment?.canAutoSetup) {
+    setupMessage = 'A compatible loader update will be applied automatically when you import a model.';
   }
   const button =
     'inline-flex items-center gap-1.5 rounded-sm border border-border px-2 py-1.5 hover:bg-muted disabled:opacity-40';
@@ -190,11 +209,7 @@ export function ModsDialog({
         {environment && (
           <>
             <div className="space-y-1 rounded-sm border border-border p-3">
-              <p className={environment.ready ? 'text-foreground' : 'text-warning'}>
-                {environment.ready
-                  ? 'VISE files and game-folder connection match this build. In-game compatibility still needs a live test.'
-                  : 'VISE setup needs attention.'}
-              </p>
+              <p className={environment.ready ? 'text-foreground' : 'text-warning'}>{setupMessage}</p>
               <p className="break-all text-muted-foreground">Mods: {environment.mods}</p>
               <p className="break-all text-muted-foreground">Native assets: {environment.stream}\openvi</p>
               <p className="break-all text-muted-foreground">Textures: {environment.textures}\openvi</p>
@@ -208,7 +223,7 @@ export function ModsDialog({
                 <>
                   <p>
                     {environment.pending.length} loader or game-path changes needed. Setup connects the selected game
-                    folder and adds missing VISE files. Only the known bundled texture plugin is upgraded, with its
+                    folder and adds missing VISE files. Only verified older runtime plugins are upgraded, with their
                     original retained. Unrelated mods are retained.
                   </p>
                   <details>
@@ -241,8 +256,8 @@ export function ModsDialog({
               <section className="space-y-2 rounded-sm border border-border p-3">
                 <h3 className="font-title text-sm">Replace {model}</h3>
                 <p>
-                  The viewer supplied this asset name. GLB/glTF geometry is rebuilt using the original static model as
-                  its template, checked, and installed in Mods. Your source stays unchanged.
+                  The viewer supplied this asset name. GLB/glTF geometry is rebuilt using the original model as its
+                  template, checked, and installed in Mods. Your source stays unchanged.
                   {modelSource?.member &&
                     ' This replaces the selected member inside its original grouped resource; the other members are retained. Disable/remove reverts this resource together.'}
                 </p>
@@ -315,16 +330,30 @@ export function ModsDialog({
             <section className="space-y-2">
               <h3 className="font-title text-sm">Native assets and scripts</h3>
               <p className="text-muted-foreground">
-                Replace a static model or selected grouped LOD from GLB/glTF exported with its original geometry and
-                shader names. Native materials and collision are retained; import edited images separately in Materials.
-                Rigged models, whole-group imports and GLB add-on registration are not supported yet. Game-ready RSC8
-                assets and trusted .luau scripts can also be imported.
+                Replace a static model, selected grouped LOD, or original-rig vehicle from GLB/glTF. Retain original
+                geometry, shader and joint names, with every vehicle LOD in the same file. Native materials, lamp data
+                and collision are retained; edited textures are imported separately. Vehicle joint-origin edits are
+                supported; new joints, joint rotations, whole-group imports and GLB add-on registration are not.
+                Game-ready RSC8 assets and trusted .luau scripts can also be imported.
               </p>
+              {model && (
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={keepShading}
+                    onChange={(event) => setKeepShading(event.target.checked)}
+                  />
+                  <span>
+                    Keep original shading and colours on unchanged geometry. Clear this for deliberate normal or
+                    vertex-colour edits.
+                  </span>
+                </label>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   className={button}
-                  disabled={busy || !editMode || !environment.ready}
+                  disabled={busy || !editMode || !(environment.ready || environment.canAutoSetup)}
                   onClick={() => void importAsset()}
                 >
                   <Upload className="size-3.5" /> {model ? `Import replacement for ${model}` : 'Import asset'}
@@ -383,34 +412,25 @@ export function ModsDialog({
                 imported by OpenVI.
               </p>
               {environment.entries.map((entry) => (
-                <div key={entry.id} className="flex items-center gap-2 rounded-sm border border-border p-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate">
-                      {entry.name} · {entry.kind} · {entry.enabled ? 'Enabled' : 'Disabled'}
-                    </p>
-                    <p className="break-all text-muted-foreground">{entry.detail}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className={button}
-                    disabled={busy || !editMode}
-                    onClick={() =>
-                      void run(() =>
-                        invoke('mod_change', { game, runner, id: entry.id, remove: false, enabled: !entry.enabled }),
-                      )
-                    }
-                  >
-                    {entry.enabled ? 'Disable' : 'Enable'}
-                  </button>
-                  <button
-                    type="button"
-                    className={button}
-                    disabled={busy || !editMode}
-                    onClick={() => void run(() => invoke('mod_change', { game, runner, id: entry.id, remove: true }))}
-                  >
-                    Remove
-                  </button>
-                </div>
+                <ModCard
+                  key={entry.id}
+                  entry={entry}
+                  assets={assets[entry.id]}
+                  busy={busy}
+                  canChange={editMode}
+                  onOpen={() => onPreview({ id: entry.id, runner })}
+                  onChange={(remove, enabled) =>
+                    void run(() =>
+                      invoke('mod_change', {
+                        game,
+                        runner,
+                        id: entry.id,
+                        remove,
+                        enabled: enabled ?? null,
+                      }),
+                    )
+                  }
+                />
               ))}
             </section>
           </>

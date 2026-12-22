@@ -5,6 +5,86 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.19 — Preserve HD model composition on import (development)
+
+- Keep original native buffers, shading and vertex colours on unchanged model geometry by default.
+  Exact exported vertex/UV matches take priority over nearby seam candidates; ambiguous matches remain
+  rejected. The import dialog provides an opt-out for intentional normal or vertex-colour edits.
+- Reproduce the user-verified warehouse payload exactly: retain all 37 original non-roof surfaces and
+  rebuild only the four edited roof meshes. The user confirmed the HD/LOD/SLOD combination stays blue
+  with Trusty's artwork at every tested distance after updating VODKA. This verifies that combination,
+  not every possible model or renderer configuration.
+- Build the MIT-licensed VISE streaming adapter from pinned source with the bundled host ABI. Retain
+  stock native resource dependency handles, normalize tagged streaming slots and reject foreign slots
+  or invalid handles. Cover the dependency mapping and plugin ABI lifecycle with native checks.
+- Before model imports, automatically upgrade only recognized older streaming adapters, retaining an
+  original backup. Keep the already-tested compatible adapter and unrelated mods. Unknown versions or
+  invalid bundle policies block setup instead of overwriting foreign plugins.
+- Retain the Mod Viewer, texture-owner descriptions, material preview and experimental original-rig
+  conversion work from 0.32.16–0.32.18. Vehicle lighting remains a separate live validation task.
+- Source update only: no public release or tag. The 0.32.20 README showcase and captures are deferred.
+
+## 0.32.18 — Imported material and texture preview repairs (development)
+
+- Package every resolved native shader texture with its Materials panel path,
+  including masks and palettes omitted by the GLB renderer. Preserve bindings and
+  original resources; do not generate replacement palettes or material surfaces.
+- Resolve texture owners against full selected geometry. Metadata-only drawable
+  reads have no meshes; grouped drawables require their named member roots. Share
+  a compressed reference index, verify actual bindings, invalidate obsolete misses
+  and prioritize the model archive so mod cards do not repeatedly scan all archives.
+- Display imported sign artwork bound to the secondary colour/dirt layer with UV1.
+  Keep raw native masks, untouched materials and source exports intact. Existing
+  embedded palette entries can supply valid new vertex keys without a new palette.
+- Selecting a sidebar card no longer reloads the entire mod environment and
+  restarts description discovery. All 0.32.15–0.32.17 UI changes are retained.
+- Validation: 110 format tests, frontend type/lint checks and a local read-only
+  audit of 17 installed mods, 11 texture overlays and both combined MID levels.
+  In-game warehouse colour/streaming and vehicle lighting remain separate checks.
+
+## 0.32.17 — Asset names in the mod list (development)
+
+- Replace repeated texture hashes and technical payload summaries under mod filenames with the names
+  of models that use the texture. Shared textures can list several verified users. Assets and scripts
+  receive short descriptions; unresolved textures show their dimensions without repeating the hash.
+- Resolve names from actual material bindings in imported native models and dictionary members,
+  then batch unresolved textures through already-indexed model metadata. Unused sibling shaders are
+  excluded. A small versioned metadata cache avoids repeated archive searches; no model payload cache
+  is introduced. Lookup runs independently of mod management and previews.
+- Apply the descriptions to both the manager and the Mod Viewer sidebar, and include asset names in
+  filtering. Full compression, mip and key details remain available on hover. Catalog names, paths,
+  enabled states, installed mods and original game archives are unchanged by this display feature.
+- Includes all 0.32.16 vehicle-header and viewer fixes. No public release or tag.
+
+### Live vehicle and warehouse regressions under investigation
+
+- The first runtime vehicle test after the 0x62 header repair exposed door/body deformation and incorrect lamp appearance. Offline geometry tests did not establish native animation or lighting correctness. The general-purpose original-rig converter remains experimental.
+- Personal diagnostic files restore missing meshlet transform-table data, include the trunk joint in optical section masks, and sample new rigid-part deformation records from the same original joint. Structural comparison retains the fitted positions, triangles, UVs, colours, shaders and skeleton. These repairs are staged/installed locally and still require a fresh game test; they are not yet integrated or game-verified exporter support.
+- The personal warehouse HD override is temporarily an untouched native control with original roof lettering; edited distant dictionaries are retained to identify the HD transition. The dull/colourless warehouse rendering remains unresolved. Edited sources and rollback copies are retained. No public release.
+
+## 0.32.16 — Imported mod viewer and original-rig vehicle conversion (development)
+
+- Edit Mode stays highlighted and adds a Mod Viewer tab. Mod cards open imported native geometry with
+  enabled texture replacements, keeping the filtered mod list on the left. Disable and Remove remain
+  independent controls. Dictionary members and each model LOD can be selected in the viewer.
+- Preview work uses a separate worker from mod management, cancels superseded requests and releases
+  old WebGL contexts. Repeatedly selecting an entry retries it without blocking the manager.
+- Original-rig vehicle GLB round trips retain native material references, collision, joints, weights,
+  untouched buffers and opaque vertex channels. Verified translated light origins are supported;
+  new bones and changed native bone orientations are rejected. MID resources retain both model levels.
+- Fix the vehicle streaming header: FragmentStore requires RSC8 version 0x62, whereas static drawables
+  use 0xB1. Earlier local Buffalo6 candidates incorrectly carried the static header and failed mount
+  registration, leaving the low-detail vehicle visible up close. The converter now writes 0x62 and
+  import validation rejects static-header .zft files. Native previews accept both verified types.
+- Personal HI/MID files were repaired by changing only the three header bytes, with identical native
+  payloads and rollback copies. A packaged HI conversion reproduces the repaired native file exactly.
+  The full-detail warehouse candidate retains all 37 original non-roof geometry buffers and rebuilds
+  only the four approved roof meshes. Distant dictionaries were not changed in this repair.
+- Validation: 52 desktop and 108 format tests, strict workspace Clippy, and all 28 converter tests
+  including the packaged converter passed. Personal native geometry passes independent validation.
+  Corrected in-game appearance, light switching and warehouse distance transitions still need a fresh
+  game session. No public release or tag. The existing animated README gallery is retained.
+
 ## 0.32.15 — Route grouped imports to their original dictionary stream (development)
 
 - Corrects the 0.32.14 grouped importer: the first embedded drawable name is not the dictionary's streaming

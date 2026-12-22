@@ -146,6 +146,55 @@ pub fn copy_model(glb: &Path, allowed_root: &Path, dest: &Path) -> Result<PathBu
         manifest.push(serde_json::json!({ "originalUri": original_uri, "file": relative,
             "originalFileName": source.file_name().map(|name| name.to_string_lossy()), "metadata": metadata }));
     }
+    // The material inspector includes maps the GLB renderer does not use (packed
+    // masks, detail layers, palettes). Its paths are relative to an ancestor of
+    // the original export, so copying materials.json verbatim breaks the panel.
+    let report = folder.join("materials.json");
+    if report.is_file() {
+        let mut report: serde_json::Value = serde_json::from_slice(&std::fs::read(report)?)?;
+        for material in report["materials"].as_array_mut().into_iter().flatten() {
+            for slot in material["textures"]
+                .as_object_mut()
+                .into_iter()
+                .flat_map(|m| m.values_mut())
+            {
+                let Some(file) = slot["file"].as_str() else { continue };
+                let relative = image_path(file)?;
+                let source = folder
+                    .ancestors()
+                    .filter_map(|base| base.join(&relative).canonicalize().ok())
+                    .find(|path| path.starts_with(&allowed_root) && path.is_file());
+                if let Some(source) = source {
+                    let relative = if let Some(relative) = mapped.get(&source) {
+                        relative.clone()
+                    } else {
+                        let base = crate::export::file_name(
+                            &source.file_name().context("texture has no name")?.to_string_lossy(),
+                        );
+                        let mut name = base.clone();
+                        let mut suffix = 1;
+                        while !names.insert(name.to_lowercase()) {
+                            let path = Path::new(&base);
+                            name = format!(
+                                "{}_{}.{}",
+                                path.file_stem().unwrap().to_string_lossy(),
+                                suffix,
+                                path.extension().unwrap_or_default().to_string_lossy()
+                            );
+                            suffix += 1;
+                        }
+                        let relative = format!("textures/{name}");
+                        std::fs::create_dir_all(dest.join("textures"))?;
+                        std::fs::copy(&source, dest.join(&relative))?;
+                        mapped.insert(source, relative.clone());
+                        relative
+                    };
+                    slot["file"] = relative.into();
+                }
+            }
+        }
+        std::fs::write(dest.join("materials.json"), serde_json::to_vec(&report)?)?;
+    }
     let mut json = serde_json::to_vec(&document)?;
     json.resize(json.len().next_multiple_of(4), b' ');
     let length = 20 + json.len() + bytes.len() - end;
@@ -205,6 +254,16 @@ mod tests {
         std::fs::create_dir_all(&textures).unwrap();
         std::fs::write(textures.join("body paint.png"), b"synthetic image").unwrap();
         std::fs::write(textures.join("body paint.json"), b"{}").unwrap();
+        std::fs::write(textures.join("roughness.png"), b"packed mask").unwrap();
+        std::fs::write(
+            model.join("materials.json"),
+            serde_json::to_vec(&serde_json::json!({"materials":[{
+                "textures":{"diffusetex":{"file":"textures/body paint.png","status":"ok"},
+                    "speculartex":{"file":"textures/roughness.png","status":"ok"}}
+            }]}))
+            .unwrap(),
+        )
+        .unwrap();
         let json = serde_json::json!({ "asset": { "version": "2.0" }, "images": [
             { "uri": "../../../textures/body%20paint.png" }, { "uri": "../../../textures/body%20paint.png" }],
             "textures": [{ "source": 0 }], "materials": [{ "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } }] });
@@ -224,6 +283,13 @@ mod tests {
             b"synthetic image"
         );
         assert!(!dest.join("textures/body_paint.json").exists());
+        let report = crate::model::material_report(&dest.join("model.glb")).unwrap();
+        assert_eq!(report[0].textures.len(), 2);
+        for slot in &report[0].textures {
+            let file = slot.file.as_ref().expect("material panel texture was not packaged");
+            assert!(file.starts_with(&dest));
+            assert!(file.is_file());
+        }
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dest.join("model-textures.json")).unwrap()).unwrap();
         assert_eq!(manifest["images"][0]["metadata"][0], serde_json::json!({}));

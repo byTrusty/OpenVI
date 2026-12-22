@@ -60,7 +60,7 @@ fn materials(work: &Path, glb: &Path) -> Result<Vec<MaterialReport>> {
     let work = dunce::canonicalize(work)?;
     let glb = dunce::canonicalize(glb)?;
     ensure!(
-        ["models", "vehicles", "characters", "weapons"]
+        ["models", "vehicles", "characters", "weapons", "mod-previews"]
             .iter()
             .any(|folder| glb.starts_with(work.join(folder))),
         "{} is not a model export",

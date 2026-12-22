@@ -37,6 +37,7 @@ try {
 } finally { $zip.Dispose() }
 Copy-Item -LiteralPath (Join-Path $output 'vise/plugins/vise-textures.asi') -Destination (Join-Path $output 'vise-pristine-textures.asi') -Force
 & (Join-Path $PSScriptRoot 'build-native-textures.ps1') -Output (Join-Path $output 'vise/plugins/vise-textures.asi')
+& (Join-Path $PSScriptRoot 'build-native-vfs.ps1') -Output (Join-Path $output 'vise/plugins/vise-vfs.asi') -Manifest (Join-Path $output 'vfs-runtime.json')
 $tool = Join-Path $PSScriptRoot 'mod-tools'
 & $Python -m unittest discover -s $tool -p 'test_*.py'
 if ($LASTEXITCODE -ne 0) { throw 'Texture adapter tests failed' }

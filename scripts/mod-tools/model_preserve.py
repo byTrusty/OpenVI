@@ -17,12 +17,12 @@ def raw_colors(attrs, index):
     return None
 
 
-def unchanged(baseline, primitive):
+def unchanged(baseline, primitive, *, preserve_shading=False):
     if baseline is None:
         return False
     old = {"POSITION": np.asarray(baseline["positions"])}
     attrs = primitive["attributes"]
-    if baseline.get("normals") is not None:
+    if baseline.get("normals") is not None and not preserve_shading:
         normals = np.asarray(baseline["normals"])
         lengths = np.linalg.norm(normals, axis=1)
         if np.any(lengths < 1e-10):
@@ -33,14 +33,21 @@ def unchanged(baseline, primitive):
     given = {key: attrs[key] for key in old if key in attrs}
     if given.keys() != old.keys():
         return False
-    for channel, name in enumerate(("colors", "colors1")):
-        if baseline.get(name) is not None:
-            value = raw_colors(attrs, channel)
-            if value is None or value.shape[1] != 4 or np.any(value < 0) or np.any(value > 1):
-                return False
-            key = f"RAW_COLOR{channel}"
-            old[key] = np.asarray(baseline[name])
-            given[key] = np.rint(value * 255)
+    for source, name in [('joints', '_OPENVI_JOINTS'), ('weights', '_OPENVI_WEIGHTS')]:
+        if baseline.get(source) is not None:
+            if name not in attrs:return False
+            original = np.asarray(baseline[source]);value = attrs[name]
+            if source == 'weights':value = np.rint(value * 255)
+            old[name] = original;given[name] = value
+    if not preserve_shading:
+        for channel, name in enumerate(("colors", "colors1")):
+            if baseline.get(name) is not None:
+                value = raw_colors(attrs, channel)
+                if value is None or value.shape[1] != 4 or np.any(value < 0) or np.any(value > 1):
+                    return False
+                key = f"RAW_COLOR{channel}"
+                old[key] = np.asarray(baseline[name])
+                given[key] = np.rint(value * 255)
     # New UV sets cannot silently disappear in an unchanged native surface.
     if any(k.startswith("TEXCOORD_") and k not in old for k in attrs):
         return False
@@ -72,7 +79,14 @@ def unchanged(baseline, primitive):
         candidates = candidates[valid]
         if not len(candidates):
             return False
-        # Ambiguous nearly-equal distinct vertices must be rebuilt, not guessed.
+        # An exact exported position is stronger evidence than a nearby vertex.
+        # Retain the strict ambiguous-match rejection when no exact row exists.
+        exact_mask = np.ones(len(candidates), dtype=bool)
+        for name in old:
+            if name != "NORMAL":
+                exact_mask &= np.max(np.abs(old[name][candidates] - given[name][j]), axis=1) == 0
+        if exact_mask.any():
+            candidates = candidates[exact_mask]
         choices = {ids[i] for i in candidates}
         if len(choices) != 1:
             return False

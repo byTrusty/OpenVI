@@ -50,7 +50,7 @@ def integer(value, label):
 
 
 class Scene:
-    def __init__(self, path):
+    def __init__(self, path, native_skeleton=None):
         self.path = pathlib.Path(path)
         raw = read_file(path)
         embedded = None
@@ -73,7 +73,7 @@ class Scene:
         doc = self.doc
         if doc.get("asset", {}).get("version") != "2.0":
             raise ValueError("Expected glTF 2.0")
-        if doc.get("extensionsRequired") or doc.get("animations") or doc.get("skins"):
+        if doc.get("extensionsRequired") or doc.get("animations") or (doc.get("skins") and native_skeleton is None):
             raise ValueError("This replacement converter requires an uncompressed, unskinned static scene")
         self.buffers = []
         for i, spec in enumerate(doc.get("buffers", [])):
@@ -91,6 +91,10 @@ class Scene:
             raise ValueError("Combined model buffers exceed 256 MiB")
         if len(doc.get("nodes", [])) > 10000:
             raise ValueError("Model has too many nodes")
+        self.skin_maps, self.bone_transforms = [], {}
+        if native_skeleton is not None:
+            from model_skin import skins
+            self.skin_maps, self.bone_transforms = skins(self, native_skeleton)
 
     def entry(self, group, index):
         index = integer(index, group + " index")
@@ -103,7 +107,7 @@ class Scene:
         a = self.entry("accessors", index)
         if "sparse" in a:
             raise ValueError("Sparse accessors are not supported; re-export the mesh")
-        width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}.get(a["type"])
+        width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}.get(a["type"])
         if width is None or (shape is not None and a["type"] != shape):
             raise ValueError("Unexpected accessor shape")
         kind = a["componentType"]
@@ -152,7 +156,7 @@ class Scene:
             if index in active or index in visited or depth > 128:
                 raise ValueError("Cyclic or multiply-instanced replacement scene")
             node = self.entry("nodes", index)
-            if "skin" in node:
+            if "skin" in node and not self.skin_maps:
                 raise ValueError("Skinned replacements require a rig-aware converter")
             active.add(index)
             visited.add(index)
@@ -164,6 +168,11 @@ class Scene:
                             or primitive.get("extensions")):
                         raise ValueError("Replacement meshes must be triangles without morph targets")
                     attrs = {key: self.rows(value) for key, value in primitive["attributes"].items()}
+                    if self.skin_maps and 'skin' in node:
+                        from model_skin import influences
+                        skin = integer(node.get('skin'), 'skin index')
+                        if skin >= len(self.skin_maps):raise ValueError('Invalid vehicle skin reference')
+                        attrs = influences(attrs, self.skin_maps[skin])
                     if "POSITION" not in attrs or attrs["POSITION"].shape[1] != 3:
                         raise ValueError("Mesh is missing three-component positions")
                     count = len(attrs["POSITION"])
