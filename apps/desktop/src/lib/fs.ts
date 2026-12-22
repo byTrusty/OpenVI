@@ -5,6 +5,9 @@ export type EntryKind = 'folder' | 'archive' | 'file' | 'resource';
 
 export type Entry = {
   name: string;
+  /** Content-derived display aliases never change the native identity. */
+  originalName?: string;
+  description?: string;
   /** A named member has a unique UI key and a separate physical container reference. */
   modelMember?: string;
   modelContainer?: string;

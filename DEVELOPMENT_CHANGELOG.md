@@ -5,6 +5,44 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.33 — Mod packs, Explorer folders and named metadata (development)
+
+- Repair metadata field and component naming with the credited MIT public metadata-name table, pinned
+  by source commit. Check identifier spellings, keep field and struct namespaces separate and reject
+  ambiguous matches. Community suggestions carry `~` and can be disabled. Show exact named/unknown
+  field counts and an explicit Named fields only display filter; all source fields remain accessible.
+
+- Add content-derived Explorer folders and display names for vehicle data: `Vehicles > Data >
+  vehicles.data`, `handling.data`, and vehicle-specific configuration, appearance and lights. These are
+  browsing aliases, not recovered archive paths. Breadcrumbs, archive tree expansion, Up and search
+  preserve each original archive offset; unnamed resources remain accessible with their source IDs.
+- Browse native metadata by record type and search car/part names. Resolve hash-typed references from
+  verified names without treating physics values or flags as names; keep ambiguous and unresolved
+  identifiers explicit. Source JSON/schema and hex views remain available. Game files and import
+  targets are unchanged.
+
+- Export an entire named Mod Viewer group as a versioned `.ovimod` ZIP containing its installed native
+  assets and tiled texture overrides, display titles, order and enabled states. Files remain `.zdr`,
+  `.zft`, `.zdd`, `.dgtex`, etc.; sharing requires no GLB conversion. Export includes the whole group
+  when the list is filtered. Recipients need their own compatible game and configured runtime.
+- Review every pack before import, including its native filenames, sizes and conflicts. Validate
+  payload checksums, native resource headers, texture layouts and archive paths before installation.
+  Retain existing mods on collision and roll back copied payloads if catalog commit fails. Never
+  include loader binaries, scripts, source projects or original game archives in exported packs.
+- Install packs as persistent catalog-backed groups with individually tracked enable/disable/remove
+  controls. Preserve disabled states; optionally install the entire pack disabled. Game must be closed
+  and Edit Mode enabled to install. Preview and export do not change installed game overrides.
+- Show a virtual Mods folder alongside data and pack in Explorer, available outside Edit Mode. Group
+  folders list actual native files; ungrouped imports have their own folders. Opening a file prompts
+  for Edit Mode as needed, then selects its imported model or texture preview in Mod Viewer.
+- Validation: 73 frontend tests, 200 native tests, type checks, lint and strict workspace Clippy pass.
+  Native model and tiled texture round trips preserve payload bytes; transaction failure rolls back all
+  copied files. Conflict tests retain existing imports and unrelated mods. The signed private installer
+  is verified and installed; Explorer exposes Mods outside Edit Mode. Live pack installation into the
+  personal runtime is deferred to avoid changing the user’s game test.
+- Source update authorized for push. 0.32.20 was pushed separately; no release or tag. README and
+  capture work is reserved for 0.32.34, with the public release planned as 0.32.35 after vehicle checks.
+
 ## 0.32.20 — Map mod previews and organized imports (development)
 
 - In Edit Mode, the Map's world and bounded-area previews layer enabled, tracked model and texture

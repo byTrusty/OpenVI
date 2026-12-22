@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "OpenVI",
-  "version": "0.32.20",
+  "version": "0.32.33",
   "identifier": "io.github.theobiet.openvi",
   "build": {
     "frontendDist": "../dist",
@@ -37,7 +37,9 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "createUpdaterArtifacts": true,
     "resources": {
-      "resources/mod-tools/": "mod-tools/"
+      "resources/mod-tools/": "mod-tools/",
+      "../../../crates/openvi-formats/src/data/metadata-names.LICENSE": "licenses/metadata-names.LICENSE",
+      "../../../crates/openvi-formats/src/data/metadata-names.NOTICE.md": "licenses/metadata-names.NOTICE.md"
     }
   },
   "plugins": {

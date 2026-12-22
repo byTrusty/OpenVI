@@ -1,6 +1,6 @@
 //! Names of the game's hashes: a dictionary built from the identifiers the install itself carries in plain text
 //! (`common.rpf`, `shaders.rpf`, `audio.rpf` once scanned), kept in the work folder. No list of names ships with
-//! OpenVI.
+//! OpenVI by this module; the metadata viewer additionally uses a credited community label table.
 
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};

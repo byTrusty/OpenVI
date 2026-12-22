@@ -12,7 +12,7 @@ import { modelPreview, modelMaterials } from '../lib/model';
 import { MOVIE_TYPE } from '../lib/movies';
 import { metadataPreview, resourceInfo, textPreview, texturePreview } from '../lib/resource';
 import { SavedNote } from './copy';
-import { isViewable, METADATA_TYPES, MODEL_TYPES, TEXT_TYPES } from './DocumentView';
+import { isViewable, MODEL_TYPES, TEXT_TYPES } from './DocumentView';
 import { MoviePreview } from './MoviePreview';
 import {
   ModelPreview,
@@ -114,7 +114,7 @@ function ResourcePreview({
   const source = entry.resourcePath ?? entry.path;
   // Loading inflates the whole resource (models run to tens of MB): useSettled waits for the selection to settle.
   const details = useSettled(entry.path, () => resourceInfo(root, source), 150);
-  const readable = TEXT_TYPES.has(type) || METADATA_TYPES.has(type);
+  const readable = TEXT_TYPES.has(type) || type === 'Binary XML';
   const readText = () => (TEXT_TYPES.has(type) ? textPreview(root, source) : metadataPreview(root, source));
   const text = useSettled(entry.path, readable ? readText : null);
   const model = useSettled(
@@ -186,6 +186,8 @@ function ResourcePreview({
       <PreviewSection>
         <Properties
           rows={[
+            ['Source name', entry.originalName ?? null],
+            ['Description', entry.description ?? null],
             ['Archive', archive],
             ['Offset', entry.offset === undefined ? null : formatOffset(entry.offset), true],
             ['Size', formatSize(entry.size), true],

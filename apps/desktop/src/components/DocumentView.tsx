@@ -9,6 +9,7 @@ import { metadataPreview, objectPreview, textPreview } from '../lib/resource';
 import { CodeView } from './CodeView';
 import { ErrorPanel } from './ErrorPanel';
 import { HexView } from './HexView';
+import { MetadataView } from './MetadataView';
 import { ModelView } from './ModelView';
 import { CodeSkeleton } from './skeleton';
 import { TextureView } from './TextureView';
@@ -57,7 +58,13 @@ async function load(root: string, entry: Entry, member?: string): Promise<Conten
 }
 
 /** A file or a resource opened in place of the list: text in Monaco, images on a checkerboard, models in 3D. */
-export function DocumentView({
+export function DocumentView(props: Parameters<typeof StandardDocumentView>[0]) {
+  if (props.entry.kind === 'resource' && ['Metadata', 'PSO Metadata'].includes(props.entry.typeName ?? ''))
+    return <MetadataView key={props.entry.path} root={props.root} entry={props.entry} />;
+  return <StandardDocumentView {...props} />;
+}
+
+function StandardDocumentView({
   root,
   entry,
   member,

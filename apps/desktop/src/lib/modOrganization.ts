@@ -112,3 +112,18 @@ export function moveMod(
     order: [...ids, ...organization.order.filter((old) => !ids.includes(old))],
   };
 }
+
+/** Catalog pack membership survives reinstalls; explicit local organization takes precedence. */
+export function withPackGroups(organization: ModOrganization, entries: readonly ModEntry[]): ModOrganization {
+  const groups = [...organization.groups];
+  const items = { ...organization.items };
+  const order = [...organization.order];
+  for (const entry of entries) {
+    const pack = entry.pack;
+    if (!pack || entry.id in items) continue;
+    if (!groups.some((group) => group.id === pack.id)) groups.push({ id: pack.id, title: pack.title });
+    items[entry.id] = { title: pack.itemTitle, group: pack.id };
+    if (!order.includes(entry.id)) order.push(entry.id);
+  }
+  return { ...organization, groups, items, order };
+}

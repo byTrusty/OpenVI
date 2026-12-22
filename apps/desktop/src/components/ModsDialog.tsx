@@ -13,6 +13,7 @@ import {
 } from '../lib/mods';
 import { useModDescriptions } from '../lib/useModDescriptions';
 import { ModCard } from './ModCard';
+import { ModPackImport } from './ModPackImport';
 
 export function ModsDialog({
   game,
@@ -254,6 +255,18 @@ export function ModsDialog({
                 </>
               )}
             </div>
+            <section className="space-y-2 border-b border-border pb-4">
+              <h3 className="font-title text-sm">Mod packs</h3>
+              <p className="text-muted-foreground">
+                Import a shared group of native models and textures. Export groups from Mod Viewer.
+              </p>
+              <ModPackImport
+                game={game}
+                runner={runner}
+                disabled={busy || !editMode}
+                onImported={() => void run(() => modEnvironment(game, runner), 'Mod pack imported.')}
+              />
+            </section>
             {model && (
               <section className="space-y-2 rounded-sm border border-border p-3">
                 <h3 className="font-title text-sm">Replace {model}</h3>

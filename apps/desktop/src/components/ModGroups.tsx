@@ -1,7 +1,9 @@
-import { ArrowDown, ArrowUp, FolderPlus, ListFilter, Trash2 } from 'lucide-react';
+import { save } from '@tauri-apps/plugin-dialog';
+import { ArrowDown, ArrowUp, FolderPlus, ListFilter, Package, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
-import { groupedMods, modTitle, moveMod } from '../lib/modOrganization';
+import { groupedMods, modTitle, moveMod, withPackGroups } from '../lib/modOrganization';
+import { exportModPack } from '../lib/modPacks';
 import type { ModEntry } from '../lib/mods';
 import { useModOrganization } from '../lib/useModOrganization';
 import { ModCard } from './ModCard';
@@ -29,13 +31,46 @@ export function ModGroups({
   onSelect: (id: string) => void;
   onChange: (id: string, remove: boolean, enabled?: boolean) => void;
 }) {
-  const { organization, update, error } = useModOrganization(game, runner);
+  const saved = useModOrganization(game, runner);
+  const organization = withPackGroups(saved.organization, entries);
+  const update = (change: Parameters<typeof saved.update>[0]) =>
+    saved.update((value) => change(withPackGroups(value, entries)));
+  const error = saved.error;
+  const [packBusy, setPackBusy] = useState(false);
+  const [packMessage, setPackMessage] = useState<string | null>(null);
+  const [packError, setPackError] = useState<string | null>(null);
   const [organizing, setOrganizing] = useState(false);
   const [groupTitle, setGroupTitle] = useState('');
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const control = 'rounded-sm border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-40';
   const groups = groupedMods(entries, organization, assets, filter);
+  async function exportGroup(id: string, title: string) {
+    setPackBusy(true);
+    setPackError(null);
+    setPackMessage(null);
+    try {
+      const all = groupedMods(entries, organization, assets, '').find((group) => group.id === id)?.entries ?? [];
+      const destination = await save({
+        title: `Export ${title}`,
+        defaultPath: `${title.replace(/[<>:"/\\|?*]/g, '_')}.ovimod`,
+        filters: [{ name: 'OpenVI mod pack', extensions: ['ovimod'] }],
+      });
+      if (!destination) return;
+      await exportModPack(
+        game,
+        runner,
+        destination,
+        title,
+        all.map((entry) => ({ id: entry.id, title: modTitle(entry, organization, assets[entry.id]) })),
+      );
+      setPackMessage(`Exported ${all.length} files to ${destination}`);
+    } catch (error) {
+      setPackError(String(error));
+    } finally {
+      setPackBusy(false);
+    }
+  }
   function assign(group: string) {
     update((previous) => {
       const items = { ...previous.items };
@@ -155,6 +190,16 @@ export function ModGroups({
           </div>
         </div>
       )}
+      {packMessage && (
+        <p role="status" className="p-2 text-xs text-muted-foreground">
+          {packMessage}
+        </p>
+      )}
+      {packError && (
+        <p role="alert" className="p-2 text-xs text-destructive">
+          {packError}
+        </p>
+      )}
       {error && (
         <p role="alert" className="p-2 text-xs text-destructive">
           {error}
@@ -181,6 +226,18 @@ export function ModGroups({
                 >
                   {collapsed.has(group.id) ? '▸' : '▾'} {group.title} ({group.entries.length})
                 </button>
+                {group.entries.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label={`Export ${group.title} mod pack`}
+                    title="Export all files in this group as a native mod pack"
+                    disabled={busy || packBusy}
+                    onClick={() => void exportGroup(group.id, group.title)}
+                    className="p-1 hover:bg-muted disabled:opacity-40"
+                  >
+                    <Package className="size-3.5" />
+                  </button>
+                )}
                 {organizing && group.id && (
                   <>
                     <button

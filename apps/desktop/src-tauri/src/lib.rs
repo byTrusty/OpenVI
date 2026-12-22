@@ -23,6 +23,7 @@ mod names;
 mod outfits;
 mod progress;
 mod resource;
+mod resource_guide;
 mod scans;
 mod shaders;
 mod storage;
@@ -52,6 +53,9 @@ pub fn run() {
             mods::mod_edit_mode,
             mods::mod_open_location,
             mods::mod_runners,
+            mods::packs::mod_pack_export,
+            mods::packs::mod_pack_inspect,
+            mods::packs::mod_pack_import,
             mods::mod_environment,
             mods::mod_descriptions,
             mods::mod_setup,
@@ -63,6 +67,9 @@ pub fn run() {
             mods::mod_smoke_test,
             fs::list_dir,
             archive::open_archive,
+            resource_guide::archive_guide,
+            resource_guide::metadata_records,
+            resource_guide::metadata_record,
             index::index_game,
             index::stop_index,
             index::search_index,

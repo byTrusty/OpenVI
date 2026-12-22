@@ -36,12 +36,12 @@ import { VehiclesView } from './components/VehiclesView';
 import { WeaponPreview } from './components/WeaponPreview';
 import { WeaponsView } from './components/WeaponsView';
 import { entryMenu, type MenuAt } from './lib/entryMenu';
+import { formatSize } from './lib/format';
 import {
   type Entry,
   isArchivePath,
   isTreeEntry,
   type Listing,
-  listDir,
   listPath,
   onArchiveProgress,
   type ScanProgress,
@@ -60,6 +60,7 @@ import {
 import type { Interior } from './lib/map';
 import { mergeModelMembers } from './lib/memberSearch';
 import { findModel, modelMembers } from './lib/model';
+import { isModsPath, modFileId, modsPath, modsRoot } from './lib/modExplorer';
 import type { ModSelection } from './lib/mods';
 import {
   type History,
@@ -73,7 +74,15 @@ import {
   upFrom,
   visit,
 } from './lib/places';
+import {
+  resourceArchive,
+  resourceListings,
+  resourceParent,
+  filterResources,
+  type ResourceGuide,
+} from './lib/resourceExplorer';
 import { sectionInfo, sections } from './lib/sections';
+import { useModExplorer } from './lib/useModExplorer';
 
 type ModTarget = { key?: string; normal?: boolean; model?: string; modelSource?: { path: string; member?: string } };
 
@@ -102,8 +111,11 @@ function typing(target: EventTarget | null): boolean {
 
 export function App() {
   const [root, setRoot] = useState<string | null>(null);
+  const resourceFolders = useRef<Record<string, Listing>>({});
+  const guideRequests = useRef(new Map<string, Promise<Record<string, Listing>>>());
+  const [resourceRevision, setResourceRevision] = useState(0);
   const [editMode, setEditMode] = useState(false);
-  const [editPrompt, setEditPrompt] = useState<{ target?: ModTarget } | null>(null);
+  const [editPrompt, setEditPrompt] = useState<{ target?: ModTarget; selection?: ModSelection } | null>(null);
   useEffect(() => {
     setEditMode(false);
     setEditPrompt(null);
@@ -118,6 +130,17 @@ export function App() {
   const [mods, setMods] = useState<ModTarget | null>(null);
   const [modSelection, setModSelection] = useState<ModSelection | null>(null);
   const [modRevision, setModRevision] = useState(0);
+  const modExplorer = useModExplorer(root, root?.split(/[\\/]/).at(-1) ?? 'Game', modRevision);
+  const [pendingModView, setPendingModView] = useState<ModSelection | null>(null);
+  useEffect(() => {
+    if (editMode && pendingModView) {
+      setModSelection(pendingModView);
+      setFilter('', 'mods');
+      void go(sectionRoot('mods'));
+      setPendingModView(null);
+    }
+  }, [editMode, pendingModView]);
+
   useEffect(() => {
     const changed = () => setModRevision((value) => value + 1);
     window.addEventListener('openvi-mods-changed', changed);
@@ -142,7 +165,11 @@ export function App() {
       window.removeEventListener('openvi-import-model', importModel);
     };
   }, [editMode]);
-  const [listing, setListing] = useState<Listing | null>(null);
+  const [savedListing, setListing] = useState<Listing | null>(null);
+  const listing =
+    savedListing && isModsPath(savedListing.path)
+      ? (modExplorer.listings[savedListing.path] ?? modExplorer.listings[modsPath] ?? savedListing)
+      : savedListing;
   const [history, setHistory] = useState<History>({ stack: [], index: -1 });
   const [tree, setTree] = useState<Record<string, Entry[]>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -185,15 +212,48 @@ export function App() {
     setNotice({ text: String(error), tone: 'error' });
   }
 
+  async function explorerListing(rootPath: string, path: string): Promise<Listing> {
+    if (isModsPath(path)) {
+      const found = modExplorer.listings[path];
+      if (!found) throw new Error('This mod folder is no longer available');
+      return found;
+    }
+    const archive = resourceArchive(path) ?? (isArchivePath(path) ? path : null);
+    if (!archive) return listPath(rootPath, path);
+    if (resourceFolders.current[path]) return resourceFolders.current[path];
+    const key = `${rootPath}\0${archive}`;
+    let request = guideRequests.current.get(key);
+    if (!request) {
+      request = (async () => {
+        const source = await listPath(rootPath, archive);
+        let guide: ResourceGuide = { labels: [] };
+        try {
+          guide = await invoke<ResourceGuide>('archive_guide', { root: rootPath, path: archive });
+        } catch (error) {
+          console.warn('Content labels unavailable; keeping all native resources accessible', error);
+        }
+        const folders = resourceListings(source, guide);
+        Object.assign(resourceFolders.current, folders);
+        setResourceRevision((value) => value + 1);
+        return folders;
+      })();
+      guideRequests.current.set(key, request);
+      void request.catch(() => guideRequests.current.delete(key));
+    }
+    const found = (await request)[path];
+    if (!found) throw new Error('This resource folder is no longer available');
+    return found;
+  }
+
   /** Lists a folder or an archive; null when it failed, undefined when a later navigation superseded it. */
   async function load(rootPath: string, path: string): Promise<Listing | null | undefined> {
     const ticket = ++latest.current;
-    const archive = isArchivePath(path);
-    openingRef.current = archive ? path : null;
+    const archive = isArchivePath(path) || resourceArchive(path) !== null;
+    openingRef.current = archive ? (resourceArchive(path) ?? path) : null;
     setOpening(openingRef.current);
     setProgress(null);
     try {
-      const next = await listPath(rootPath, path);
+      const next = await explorerListing(rootPath, path);
       // Opening an archive also stores it in the index.
       if (archive) void refreshStatus(rootPath);
       return ticket === latest.current ? next : undefined;
@@ -283,6 +343,11 @@ export function App() {
     if (next === null) localStorage.removeItem(lastFolderKey);
     if (!next) return;
     localStorage.setItem(lastFolderKey, next.path);
+    if (root && root !== next.path) {
+      resourceFolders.current = {};
+      guideRequests.current.clear();
+      setResourceRevision((value) => value + 1);
+    }
     lastPlaces.current.clear();
     lastSelected.current.clear();
     setRoot(next.path);
@@ -317,10 +382,11 @@ export function App() {
       return;
     }
     if (!tree[path]) {
-      // Only folders expand in the tree, and expanding one must not cancel a navigation under way.
+      // Expanding a folder or archive must not cancel a navigation under way.
       let next: Listing;
       try {
-        next = await listDir(root, path);
+        const found = await explorerListing(root, path);
+        next = found;
       } catch (failure) {
         fail(failure);
         return;
@@ -345,6 +411,17 @@ export function App() {
         }
       }
       const view = await searchIndex(root, query);
+      const aliases = filterResources(
+        null,
+        resourceFolders.current,
+        Object.values(resourceFolders.current).flatMap((folder) =>
+          folder.entries.filter((entry) => entry.kind === 'resource'),
+        ),
+        query,
+      );
+      const byPath = new Map(view.entries.map((entry) => [entry.path, entry]));
+      for (const entry of aliases) byPath.set(entry.path, { ...entry, location: archiveOf(entry.path) });
+      view.entries = [...byPath.values()];
       if (/^[a-z0-9_. -]+$/i.test(query)) {
         const members = await modelMembers(root, query);
         view.entries = mergeModelMembers(view.entries, members.models);
@@ -414,7 +491,8 @@ export function App() {
 
   /** Shows an entry on its own, over the list it is in. */
   function view(entry: Entry, materials = false) {
-    const from = place && listOf(place);
+    const parent = resourceParent(resourceFolders.current, entry.path);
+    const from = parent ? { kind: 'list' as const, path: parent } : place && listOf(place);
     if (!from) return;
     select(entry.path);
     void go({
@@ -427,7 +505,20 @@ export function App() {
     });
   }
 
+  function openModAsset(id: string) {
+    const selection = { id, runner: modExplorer.runner };
+    if (editMode) {
+      setModSelection(selection);
+      setFilter('', 'mods');
+      void go(sectionRoot('mods'));
+    } else setEditPrompt({ selection });
+  }
   function activate(entry: Entry) {
+    const modId = modFileId(entry.path);
+    if (modId) {
+      openModAsset(modId);
+      return;
+    }
     if (entry.modelMember) {
       if (!/_s?lod/i.test(entry.name)) {
         view(entry, true);
@@ -447,8 +538,16 @@ export function App() {
     if (entry.kind === 'folder' || entry.kind === 'archive') {
       void go({ kind: 'list', path: entry.path });
     } else if (entry.location !== undefined) {
-      // A search result opens its archive with the resource selected.
-      void go({ kind: 'list', path: archiveOf(entry.path) }, entry.path);
+      void (async () => {
+        if (!root) return;
+        try {
+          await explorerListing(root, archiveOf(entry.path));
+          const parent = resourceParent(resourceFolders.current, entry.path) ?? archiveOf(entry.path);
+          await go({ kind: 'list', path: parent }, entry.path);
+        } catch (error) {
+          fail(error);
+        }
+      })();
     } else if (isViewable(entry)) {
       view(entry);
     } else if (entry.kind === 'resource') {
@@ -458,6 +557,14 @@ export function App() {
   }
 
   function openMenu(entry: Entry, x: number, y: number) {
+    if (isModsPath(entry.path)) {
+      setMenu({
+        x,
+        y,
+        items: [{ label: entry.kind === 'folder' ? 'Open folder' : 'View imported asset', run: () => activate(entry) }],
+      });
+      return;
+    }
     const opens = entry.kind === 'folder' || entry.kind === 'archive' || entry.location !== undefined;
     const items = entryMenu(entry, {
       open: opens || isViewable(entry) ? () => activate(entry) : null,
@@ -497,18 +604,26 @@ export function App() {
   }, []);
 
   const list = place ? listOf(place) : null;
-  const entries = list?.kind === 'search' ? list.entries : listing?.entries;
+  const baseEntries = list?.kind === 'search' ? list.entries : listing?.entries;
+  const entries =
+    baseEntries && list?.kind !== 'search' && listing?.path === root
+      ? [...baseEntries, modsRoot(modExplorer.entries.length)]
+      : baseEntries;
   // Typing stays quick over hundreds of thousands of entries: the list follows when it can.
   const needle = useDeferredValue(list?.kind === 'search' && filter.trim() === list.query ? '' : filter);
   const visible = useMemo(() => {
-    const text = needle.trim().toLowerCase();
-    const all = entries ?? [];
-    return text ? all.filter((entry) => entry.name.toLowerCase().includes(text)) : all;
-  }, [entries, needle]);
+    return filterResources(listing, resourceFolders.current, entries ?? [], needle);
+  }, [entries, needle, listing, resourceRevision]);
 
+  const explorerTree = { ...tree };
+  for (const [path, next] of Object.entries(resourceFolders.current))
+    explorerTree[path] = next.entries.filter(isTreeEntry);
+  if (root) explorerTree[root] = [...(tree[root] ?? []), modsRoot(modExplorer.entries.length)];
+  for (const [path, next] of Object.entries(modExplorer.listings))
+    explorerTree[path] = next.entries.filter(isTreeEntry);
   const rootCrumb = listing?.crumbs[0];
   const parent = listing?.crumbs.at(-2)?.path ?? null;
-  const selectedEntry = section === 'explorer' ? entries?.find((entry) => entry.path === selected) : undefined;
+  const selectedEntry = section === 'explorer' ? visible.find((entry) => entry.path === selected) : undefined;
 
   let up: Place | null = null;
   if (place?.kind === 'search' && listing) up = { kind: 'list', path: listing.path };
@@ -771,7 +886,7 @@ export function App() {
             {section === 'explorer' && (
               <FolderTree
                 root={{ name: rootCrumb.name, path: rootCrumb.path, kind: 'folder', size: 0, items: null }}
-                tree={tree}
+                tree={explorerTree}
                 expanded={expanded}
                 current={opening ?? (list?.kind === 'search' ? '' : listing.path)}
                 onToggle={(path) => void toggleFolder(path)}
@@ -831,7 +946,40 @@ export function App() {
                 onMenu={openMenu}
               />
             )}
-            {!opening && place.kind !== 'viewer' && selectedEntry && (
+            {!opening && section === 'explorer' && isModsPath(listing.path) && modExplorer.error && (
+              <p role="alert" className="p-3 text-xs text-destructive">
+                {modExplorer.error}
+              </p>
+            )}
+            {!opening && section === 'explorer' && listing.path === modsPath && !modExplorer.runner && (
+              <p className="p-3 text-xs text-muted-foreground">
+                Enable Edit Mode and choose your runtime in Mods to browse installed imports.
+              </p>
+            )}
+            {!opening && place.kind !== 'viewer' && selectedEntry && isModsPath(selectedEntry.path) && (
+              <aside
+                aria-label="Mod file properties"
+                className="w-72 shrink-0 space-y-3 border-l border-border bg-card p-4 text-xs"
+              >
+                <h2 className="font-semibold">{selectedEntry.name}</h2>
+                <p className="text-muted-foreground">
+                  {selectedEntry.typeName ?? `${selectedEntry.items ?? 0} items`} · {formatSize(selectedEntry.size)}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => activate(selectedEntry)}
+                  className="rounded-sm border border-border px-3 py-2 hover:bg-muted"
+                >
+                  {selectedEntry.kind === 'folder' ? 'Open folder' : 'View imported asset'}
+                </button>
+                {selectedEntry.kind !== 'folder' && (
+                  <p className="text-muted-foreground">
+                    Opens the imported asset in Mod Viewer. Edit Mode is required.
+                  </p>
+                )}
+              </aside>
+            )}
+            {!opening && place.kind !== 'viewer' && selectedEntry && !isModsPath(selectedEntry.path) && (
               <PropertiesPanel
                 root={root}
                 entry={selectedEntry}
@@ -867,6 +1015,7 @@ export function App() {
               const target = editPrompt.target;
               setEditPrompt(null);
               if (target) setMods(target);
+              if (editPrompt.selection) setPendingModView(editPrompt.selection);
             }}
           />
         )}

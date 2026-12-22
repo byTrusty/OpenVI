@@ -1,4 +1,5 @@
 //! Reversible loose mods through VISE. No archive writer or game-file mutation.
+pub(crate) mod packs;
 #[path = "mods/runtime_compat.rs"]
 mod runtime_compat;
 
@@ -20,6 +21,8 @@ pub struct Mods(pub Mutex<bool>);
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pack: Option<packs::Membership>,
     id: String,
     name: String,
     relative: PathBuf,
@@ -713,6 +716,7 @@ fn import_file_named(
     );
     copy_new(source, &dest)?;
     catalog.entries.push(ModEntry {
+        pack: None,
         id: stamp(),
         name: name.into(),
         relative,
@@ -967,6 +971,7 @@ fn import_texture(
     let _ = fs::remove_file(&temp);
     copied?;
     catalog.entries.push(ModEntry {
+        pack: None,
         id: stamp(),
         name: source.file_name().unwrap().to_string_lossy().into_owned(),
         relative,
@@ -1634,6 +1639,7 @@ mod tests {
         let bytes = b"print('preview only')";
         fs::write(&source, bytes).unwrap();
         let entry = ModEntry {
+            pack: None,
             id: "preview-test".into(),
             name: "preview-test.luau".into(),
             relative: source.strip_prefix(&l.root).unwrap().to_owned(),
@@ -1891,6 +1897,7 @@ mod tests {
         assert!(validate_asset(&asset).is_err());
         let l = layout(&f.game, &f.runner).unwrap();
         let entry = ModEntry {
+            pack: None,
             id: "x".into(),
             name: "x".into(),
             relative: PathBuf::from("vise_core.dll"),

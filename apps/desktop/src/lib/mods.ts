@@ -1,8 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export type ModEntry = {
+  pack?: { id: string; title: string; itemTitle: string };
   id: string;
   name: string;
+  relative?: string;
   kind: 'asset' | 'texture' | 'script';
   detail: string;
   enabled: boolean;

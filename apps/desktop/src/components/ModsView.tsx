@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { type ModEnvironment, type ModSelection, modEnvironment, modRunnerKey, notifyModChanges } from '../lib/mods';
 import { useModDescriptions } from '../lib/useModDescriptions';
 import { ModGroups } from './ModGroups';
+import { ModPackImport } from './ModPackImport';
 import { ModPreview } from './ModPreview';
 
 export function ModsView({
@@ -114,6 +115,14 @@ export function ModsView({
             <Settings2 className="size-3.5" />
           </button>
         </header>
+        <div className="border-b border-border p-2">
+          <ModPackImport
+            game={game}
+            runner={runner}
+            disabled={busy || !editMode}
+            onImported={() => setRevision((value) => value + 1)}
+          />
+        </div>
         {error && (
           <p role="alert" className="p-3 text-xs text-destructive">
             {error}

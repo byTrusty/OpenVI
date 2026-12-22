@@ -13,6 +13,7 @@ mod blocks;
 pub mod catalog;
 pub mod characters;
 pub mod clothes;
+mod community_names;
 pub mod cutscenes;
 pub mod export;
 #[cfg(any(test, feature = "fixtures"))]
@@ -33,6 +34,7 @@ pub mod model_stream;
 pub mod movies;
 pub mod names;
 pub mod outfits;
+pub mod resource_guide;
 mod scratch;
 pub mod shaders;
 pub mod shapes;

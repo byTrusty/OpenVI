@@ -2729,7 +2729,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "openvi"
-version = "0.32.20"
+version = "0.32.33"
 dependencies = [
  "anyhow",
  "dunce",
@@ -2745,11 +2745,12 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "zip",
 ]
 
 [[package]]
 name = "openvi-engine"
-version = "0.32.20"
+version = "0.32.33"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2757,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "openvi-formats"
-version = "0.32.20"
+version = "0.32.33"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2771,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "openvi-index"
-version = "0.32.20"
+version = "0.32.33"
 dependencies = [
  "anyhow",
  "openvi-formats",

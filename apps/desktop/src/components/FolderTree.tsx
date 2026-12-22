@@ -20,7 +20,7 @@ type Node = { entry: Entry; depth: number; open: boolean };
 
 /** The rows on show, top to bottom. */
 function flatten(entry: Entry, depth: number, tree: FolderTreeProps['tree'], expanded: ReadonlySet<string>): Node[] {
-  const open = entry.kind === 'folder' && expanded.has(entry.path);
+  const open = (entry.kind === 'folder' || entry.kind === 'archive') && expanded.has(entry.path);
   const children = open ? (tree[entry.path] ?? []) : [];
   return [{ entry, depth, open }, ...children.flatMap((child) => flatten(child, depth + 1, tree, expanded))];
 }
@@ -57,7 +57,8 @@ export function FolderTree(props: FolderTreeProps) {
     else if (event.key === 'Home') move(0);
     else if (event.key === 'End') move(nodes.length - 1);
     else if (event.key === 'ArrowRight') {
-      if (node.entry.kind === 'folder' && !node.open) props.onToggle(node.entry.path);
+      if ((node.entry.kind === 'folder' || node.entry.kind === 'archive') && !node.open)
+        props.onToggle(node.entry.path);
       else if (node.open) move(at + 1);
     } else if (event.key === 'ArrowLeft') {
       if (node.open) props.onToggle(node.entry.path);
@@ -87,7 +88,7 @@ export function FolderTree(props: FolderTreeProps) {
         className="group/tree min-w-0 flex-1 overflow-auto py-1 focus-visible:-outline-offset-2"
       >
         {nodes.map(({ entry, depth, open }) => {
-          const isFolder = entry.kind === 'folder';
+          const isFolder = entry.kind === 'folder' || entry.kind === 'archive';
           const isCurrent = entry.path === current;
           return (
             <div
