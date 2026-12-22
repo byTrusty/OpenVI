@@ -9,6 +9,22 @@ use sixng_core::ttpf::Ttpf;
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("dgtex-preview") if args.len() == 5 => {
+            let bytes = std::fs::read(&args[3])?;
+            anyhow::ensure!(
+                bytes.len() >= 512 && bytes.get(..4) == Some(b"DGTX"),
+                "Expected a native texture override"
+            );
+            let key = u64::from_le_bytes(bytes[16..24].try_into()?);
+            let (_, texture) = sixng_core::ttpf::global(Path::new(&args[2]))
+                .get(key)
+                .context("Original texture descriptor unavailable")?;
+            anyhow::ensure!(texture.slices() == 1, "Only 2D override previews supported");
+            let (rgba, width, height) = sixng_core::ttpf::decode_rgba(texture, &bytes[512..], 0)?;
+            image::save_buffer(Path::new(&args[4]), &rgba, width, height, image::ColorType::Rgba8)?;
+            println!("Decoded override {key:016x}: {width}x{height}");
+        }
+
         Some("stores") if args.len() == 4 => {
             let document: serde_json::Value = serde_json::from_slice(&std::fs::read(&args[3])?)?;
             let unresolved: BTreeSet<u64> = document["materials"]
@@ -55,19 +71,18 @@ fn main() -> Result<()> {
             let game = Path::new(&args[2]);
             let index_dir = Path::new(&args[3]);
             let found = model::find_model(index_dir, &args[4])?.context("Original model not found")?;
-            anyhow::ensure!(found.member.is_none(), "Select a standalone model");
             let directory = Path::new(&args[5]);
             std::fs::create_dir_all(directory)?;
-            openvi_formats::model_import::prepare(
+            let target = openvi_formats::model_import::prepare(
                 &game.join("levels.rpf"),
                 index_dir,
                 "levels.rpf",
                 found.offset,
                 &args[4],
                 directory,
-                None,
+                found.member.as_deref(),
             )?;
-            println!("Template prepared");
+            println!("{}", serde_json::to_string(&target)?);
         }
         Some("model-validate") if args.len() == 4 => {
             let (vertices, triangles) =

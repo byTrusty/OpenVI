@@ -89,7 +89,7 @@ pub fn prepare(
     name: &str,
     directory: &Path,
     member: Option<&str>,
-) -> Result<String> {
+) -> Result<crate::model_stream::Target> {
     let index = crate::index_cache::load(index_dir, archive_id)?;
     ensure!(
         std::fs::metadata(archive)?.len() == index.size,
@@ -128,6 +128,16 @@ pub fn prepare(
         !info.geometries.is_empty() && !info.models.is_empty(),
         "Original has no validated native geometry"
     );
+    let target = if let Some(member) = member {
+        crate::model_stream::dictionary_target(archive, index_dir, &index, &resource, member)?
+    } else {
+        let name = entry.name.clone().context("Original resource has no streaming name")?;
+        crate::model_stream::Target {
+            key: sixng_core::meta7a::asset_id(&name),
+            name,
+            extension: "zdr".into(),
+        }
+    };
     let mut bytes = b"RSC8\xb1\x1f\0\0".to_vec();
     for (section, flags) in [(&resource.sys, 11_u32), (&resource.gfx, 1_u32)] {
         ensure!(
@@ -177,7 +187,7 @@ pub fn prepare(
         metadata["native_shader_indices"] = serde_json::to_value(selection.native_shaders)?;
     }
     std::fs::write(directory.join("template.json"), serde_json::to_vec(&metadata)?)?;
-    entry.name.clone().context("Original resource has no streaming name")
+    Ok(target)
 }
 
 #[derive(Deserialize)]

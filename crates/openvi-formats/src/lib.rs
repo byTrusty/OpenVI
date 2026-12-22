@@ -28,6 +28,7 @@ pub mod model;
 pub mod model_group;
 pub mod model_import;
 pub mod model_package;
+pub mod model_stream;
 pub mod movies;
 pub mod names;
 pub mod outfits;

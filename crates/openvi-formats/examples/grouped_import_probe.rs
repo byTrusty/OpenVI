@@ -75,7 +75,7 @@ fn main() -> Result<()> {
         }
         std::fs::write(&glb, bytes)?;
     }
-    let output = scratch.0.join("replacement.zdr");
+    let output = scratch.0.join(format!("replacement.{}", install.extension));
     let mut command = Command::new(&args[4]);
     if args[5] != "-" {
         command.args(["-c", "import sys,pathlib,runpy;sys.path.insert(0,str(pathlib.Path(sys.argv[1]).parent));script=sys.argv.pop(1);runpy.run_path(script,run_name='__main__')"]).arg(&args[5]);
@@ -98,7 +98,8 @@ fn main() -> Result<()> {
     );
     let (vertices, triangles) = openvi_formats::model_import::validate(&scratch.0, &output)?;
     println!(
-        "member={name} container={group:?} install_name={install} vertices={vertices} triangles={triangles} verified=true"
+        "member={name} container={group:?} install_name={}.{} vertices={vertices} triangles={triangles} verified=true",
+        install.name, install.extension
     );
     println!("{}", String::from_utf8_lossy(&result.stdout));
     let mut damaged = std::fs::read(&output)?;

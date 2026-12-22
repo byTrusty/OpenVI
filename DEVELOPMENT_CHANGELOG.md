@@ -5,6 +5,43 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.15 — Route grouped imports to their original dictionary stream (development)
+
+- Corrects the 0.32.14 grouped importer: the first embedded drawable name is not the dictionary's streaming
+  filename. It was written as a standalone `.zdr`; the live loader reported that file as an add-on instead
+  of an intercepted dictionary replacement. The close-up LOD appearance is a live regression requiring retest.
+- Resolves the original dictionary reference from declared unencrypted archetype metadata. Every named member
+  must agree on one dictionary identity. Its name must match an embedded prefix or an indexed native parent
+  (including its `_children` dictionary form) against that identity before installation.
+  Writes the checked group as `<verified_dictionary>.zdd`, retaining all its members. Unknown or conflicting
+  references are rejected instead of silently installing an unrelated standalone/add-on resource.
+- Stores only the compact asset/dictionary reference index beside existing scan indexes, invalidated by archive
+  size/time. Reads are bounded and identity fields are decoded without extension arrays; no model or texture payload
+  cache is added. Original archives and their protected table of contents remain untouched.
+- Real warehouse check: all 20 member references agree on `ky_41_str_slod_children`; the edited seven-mesh member
+  passes independent geometry/material/sibling validation under that `.zdd` target. Rebuilding the user's edited
+  source produces the exact same native payload as the previous file; the local tracked repair changes its name/type
+  only, with rollback copies. The detailed models and existing texture overrides are retained. The subsequent
+  live log confirms HD and dictionary mount interceptions, but the reported grey close-up building persists;
+  the routing correction alone does not resolve that rendering regression.
+- The farther SLOD also resolves its regional parent dictionary from indexed native names, verified against all
+  member references. Its edited two-mesh roof passes independent validation while retaining the other 13 meshes
+  and all 11 sibling dictionary members. Five personal HD/SLOD atlas overrides pass all 33 native mip levels;
+  their original DDS headers and unrelated compressed blocks are retained. Personal artwork and game assets
+  remain outside the repository and are tracked locally with rollback copies.
+- Normal-detail billboard/cloth assets and the farther SLOD were exported separately for editing. Unsupported or
+  unresolved texture references remain listed in their export manifests; no placeholder DDS payloads are invented.
+- Reference: the pinned [VISE streaming documentation](https://github.com/letilav0/VISE/blob/9fea479fcf67e9f4b1d04b67640e50acb59873b8/plugins/vise-vfs/README.md)
+  supports dictionary streaming with `.zdd`; the exporter previously chose the standalone drawable type.
+- Regressions cover verified dictionary naming/type, missing references, ambiguous/conflicting members and
+  unsupported reference forms and indexed parent dictionary identities. All 174 Rust and 62 frontend tests passed,
+  with strict Clippy, lint, types and formatting. Built and independently verified the signed private installer;
+  installed 0.32.15 locally and verified its executable against the build, leaving the app closed for the game test.
+  The complete personal HD/SLOD set is enabled with catalog rollback copies. Live distance transitions, the
+  persistent grey close-up building and reported door colouring remain unresolved pending further comparison.
+  In-game README previews follow that verification.
+  No public release or tag.
+
 ## 0.32.14 — Import a selected grouped LOD and retain its materials (development)
 
 - Adds Import beside Export when one grouped member is selected. Carries its actual archive path, offset and

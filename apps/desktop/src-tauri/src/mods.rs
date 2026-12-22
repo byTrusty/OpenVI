@@ -733,7 +733,7 @@ fn import_model(
         }
     }
     let scratch = Stage(stage);
-    let install_name = openvi_formats::model_import::prepare(
+    let target_stream = openvi_formats::model_import::prepare(
         &archive,
         &work.join("index"),
         &archive_id,
@@ -743,7 +743,7 @@ fn import_model(
         selected_member.as_deref(),
     )?;
     ensure!(
-        safe_name(&install_name) && install_name.is_ascii() && !install_name.contains('.'),
+        safe_name(&target_stream.name) && target_stream.name.is_ascii() && !target_stream.name.contains('.'),
         "Containing resource has no safe native streaming name"
     );
     let tool = bundle.join("texture-tool").join("openvi-texture-tool.exe");
@@ -751,7 +751,8 @@ fn import_model(
         tool.is_file(),
         "Bundled model converter is missing; rebuild the mod tools"
     );
-    let output = scratch.0.join(format!("{install_name}.zdr"));
+    let install_name = target_stream.name;
+    let output = scratch.0.join(format!("{install_name}.{}", target_stream.extension));
     let mut command = std::process::Command::new(tool);
     command
         .arg("--model")

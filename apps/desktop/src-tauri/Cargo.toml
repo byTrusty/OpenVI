@@ -1,6 +1,6 @@
 [package]
 name = "openvi"
-version = "0.32.14"
+version = "0.32.15"
 description = "OpenVI desktop app"
 authors = ["Théo BIET"]
 license = "GPL-3.0-only"

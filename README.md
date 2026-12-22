@@ -12,14 +12,14 @@
 </div>
 
 > [!NOTE]
-> The latest published installer is **0.31.2**. The `main` source is **0.32.14 development**;
+> The latest published installer is **0.31.2**. The `main` source is **0.32.15 development**;
 > no new release is being published yet. See the [development changelog](DEVELOPMENT_CHANGELOG.md)
 > for source changes. **You must supply your own game installation. Game files and example mods are not
 > included.** Texture replacement and a static GLB/glTF model replacement have been tested in-game;
-> the latest wall-streaming correction still needs a live retest. Selected static grouped-LOD replacement is
+> the close-up wall colour/LOD regression remains unresolved. Selected static grouped-LOD replacement is
 > validated offline; its in-game test and add-on registration remain unfinished.
 
-## In the development source: 0.32.14
+## In the development source: 0.32.15
 
 - **Less map conversion work:** supported static map models bind colour textures directly from the existing
   texture store, avoiding the full material PNG export. Unsupported materials use the existing converter.
@@ -30,7 +30,7 @@
 - **Verified metadata names:** recover embedded map names that agree with their own identifiers, with bounded
   reads and automatic refresh of existing indexes. Missing original names stay unidentified.
 - **Grouped model selector:** choose an individual member of an SLOD/dictionary resource for its own preview,
-  materials, exports and GLB/glTF replacement. The combined preview retains each member’s own materials and texture report.
+  materials, exports and GLB/glTF replacement. Grouped imports use a dictionary stream name verified against unencrypted archetype metadata and the `.zdd` type; indexed native parent names are also checked for regional groups. Unknown identities are rejected. The combined preview retains each member’s own materials and texture report.
 - **LODs beside Map and Interiors:** find named LOD members inside grouped resources and open their own materials.
 - **Static model replacements:** import an edited GLB or glTF/BIN against its original static model or selected grouped LOD,
   retaining existing textures and collision. Compatible original materials can be reused within the same shader family. Imports remain in the reversible mods workspace.
