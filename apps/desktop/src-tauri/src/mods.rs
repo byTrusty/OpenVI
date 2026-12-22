@@ -1103,6 +1103,52 @@ pub async fn mod_environment(app: AppHandle, game: PathBuf, runner: PathBuf) -> 
     command(app, false, move |bundle| inspect(&game, &runner, bundle)).await
 }
 
+/// Prepare a read-only map overlay from enabled, catalog-managed imports.
+#[tauri::command]
+pub async fn mod_map_preview(
+    app: AppHandle,
+    game: PathBuf,
+    runner: Option<PathBuf>,
+    view: String,
+    enabled: bool,
+) -> Result<openvi_formats::world_mods::Update, String> {
+    let work = crate::index::work_dir(&app)?;
+    let scope = crate::map::texture_scope(&work, &view).map_err(|e| e.to_string())?;
+    let enabled = enabled
+        && *app
+            .state::<Mods>()
+            .0
+            .lock()
+            .map_err(|_| "Mods operation was interrupted".to_string())?;
+    command(app, false, move |_| {
+        let snapshot = if enabled {
+            map_snapshot(&game, runner)?
+        } else {
+            openvi_formats::world_mods::Snapshot::default()
+        };
+        Ok(openvi_formats::world_mods::configure(&scope, snapshot))
+    })
+    .await
+}
+
+pub(crate) fn map_snapshot(game: &Path, runner: Option<PathBuf>) -> Result<openvi_formats::world_mods::Snapshot> {
+    let runner = runner.or_else(|| mod_runners().into_iter().next());
+    let mut assets = Vec::new();
+    let mut textures = Vec::new();
+    if let Some(runner) = runner {
+        let layout = layout(game, &runner)?;
+        for entry in catalog(&layout)?.entries.into_iter().filter(|entry| entry.enabled) {
+            if entry.kind == "asset" {
+                assets.push(managed(&layout, &entry)?);
+            }
+            if entry.kind == "texture" {
+                textures.push(managed(&layout, &entry)?);
+            }
+        }
+    }
+    Ok(openvi_formats::world_mods::Snapshot::read(&assets, &textures))
+}
+
 /// Descriptions never take the mod-management or preview worker locks.
 fn descriptions(
     game: &Path,

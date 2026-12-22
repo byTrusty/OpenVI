@@ -5,6 +5,7 @@ import type { ModEntry } from '../lib/mods';
 export function ModCard({
   entry,
   assets,
+  title,
   selected = false,
   compact = false,
   busy,
@@ -14,6 +15,7 @@ export function ModCard({
 }: {
   entry: ModEntry;
   assets?: readonly string[];
+  title?: string;
   selected?: boolean;
   compact?: boolean;
   busy: boolean;
@@ -38,7 +40,7 @@ export function ModCard({
       />
       <div className="pointer-events-none relative min-w-0 flex-1">
         <p className="truncate text-xs">
-          {entry.name} · {entry.kind} · {entry.enabled ? 'Enabled' : 'Disabled'}
+          {title ?? entry.name} · {entry.kind} · {entry.enabled ? 'Enabled' : 'Disabled'}
         </p>
         <p title={description} className={`text-xs break-words text-muted-foreground ${compact ? 'line-clamp-2' : ''}`}>
           {description}

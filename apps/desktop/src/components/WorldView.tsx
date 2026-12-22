@@ -35,6 +35,7 @@ import {
   releaseWorld,
 } from '../lib/map';
 import type { MapPoints } from '../lib/mapScene';
+import { mapModPreview, type MapModPreview } from '../lib/mods';
 import { forgetPlace, placeText, readPlace, savedPlaces, savePlace } from '../lib/savedPlaces';
 import { type Weather, weatherLabel } from '../lib/weather';
 import { countModels, findModels, groundNear, placementsOf } from '../lib/worldFind';
@@ -79,6 +80,8 @@ const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
  * speed.
  */
 export function WorldView({
+  editMode,
+  modRevision,
   root,
   active,
   points,
@@ -88,6 +91,8 @@ export function WorldView({
   onFind,
 }: {
   root: string;
+  editMode: boolean;
+  modRevision: number;
   active: boolean;
   points: MapPoints;
   /** Names of the models `points` place. */
@@ -99,6 +104,12 @@ export function WorldView({
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<WorldHandle | null>(null);
   const activeRef = useRef(active);
+  const editModeRef = useRef(editMode);
+  editModeRef.current = editMode;
+  const viewRef = useRef<string | null>(null);
+  const [modPreview, setModPreview] = useState<MapModPreview | null>(null);
+  const [modError, setModError] = useState<string | null>(null);
+
   useEffect(() => {
     activeRef.current = active;
     handle.current?.setActive(active);
@@ -146,6 +157,7 @@ export function WorldView({
     if (!element) return;
     let disposed = false;
     const viewId = crypto.randomUUID();
+    viewRef.current = viewId;
     void import('../lib/worldScene').then(({ mountWorld }) => {
       if (disposed) return;
       const resume = cameraRequest.current?.root === root && cameraRequest.current.start === start;
@@ -163,13 +175,15 @@ export function WorldView({
         setPicked,
         camera,
       );
-      handle.current.setActive(activeRef.current);
+      handle.current.setActive(false);
       setMounted((count) => count + 1);
       setTree({ state: 'loading' });
-      worldTree(root, viewId).then(
-        (buffer) => {
+      Promise.all([worldTree(root, viewId), mapModPreview(root, viewId, editModeRef.current)]).then(
+        ([buffer, mods]) => {
           if (disposed) return;
           handle.current?.setTree(readTree(buffer));
+          handle.current?.setActive(activeRef.current);
+          setModPreview(mods);
           setTree({ state: 'ready' });
         },
         (error: unknown) => !disposed && setTree({ state: 'failed', error: String(error) }),
@@ -181,9 +195,31 @@ export function WorldView({
       if (view) keepLastView(root, view);
       handle.current?.dispose();
       handle.current = null;
+      viewRef.current = null;
       void releaseWorld(viewId).catch(() => {});
     };
   }, [root, points, start]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!active || !view || tree.state !== 'ready') return;
+    let current = true;
+    mapModPreview(root, view, editMode).then(
+      (mods) => {
+        if (viewRef.current !== view) return;
+        handle.current?.invalidateModels(mods.changed);
+        if (!current) return;
+        setModPreview(mods);
+        setModError(null);
+      },
+      (error: unknown) => {
+        if (current) setModError(String(error));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [root, active, editMode, modRevision, tree.state]);
 
   useEffect(() => handle.current?.setTransformMode(tools ? transformMode : null), [tools, transformMode, mounted]);
 
@@ -487,6 +523,26 @@ export function WorldView({
             </button>
           ))}
         </div>
+        <p className="mt-3 rounded-sm border border-border px-2 py-1.5" role="status">
+          {editMode
+            ? `Mods shown · ${modPreview?.models ?? 0} models · ${modPreview?.textures ?? 0} textures`
+            : 'Original map · Enable Edit Mode to preview mods'}
+        </p>
+        {modError && (
+          <p role="alert" className="mt-2 text-warning">
+            Mods could not refresh: {modError}
+          </p>
+        )}
+        {modPreview && modPreview.warnings.length > 0 && (
+          <details className="mt-2 text-warning">
+            <summary>Mod preview notes ({modPreview.warnings.length})</summary>
+            {modPreview.warnings.map((warning) => (
+              <p key={warning} className="mt-1 break-words">
+                {warning}
+              </p>
+            ))}
+          </details>
+        )}
         <label className="mt-3 flex items-center gap-2 text-muted-foreground">
           <input
             type="checkbox"

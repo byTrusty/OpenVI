@@ -801,10 +801,23 @@ pub fn overlay(source: &Path, preview: &Path, textures: &[Texture]) -> Result<Ve
         if slots.is_empty() {
             continue;
         }
-        let replacement = format!("overrides/{hash}.png");
+        let replacement = format!("overrides/mod-{hash}.png");
         std::fs::create_dir_all(folder.join("overrides"))?;
         std::fs::copy(&texture.image, folder.join(&replacement))?;
         let mut matched = false;
+        for material in doc["materials"].as_array_mut().into_iter().flatten() {
+            let layered = material["extras"]["multilayer"]["layers"]
+                .as_array()
+                .is_some_and(|v| v.len() == 2);
+            if layered {
+                for slot in material["extras"]["textures"].as_array_mut().into_iter().flatten() {
+                    if slot["hash64"] == hash {
+                        slot["png"] = replacement.clone().into();
+                        matched = true;
+                    }
+                }
+            }
+        }
         for (index, image) in original["images"].as_array().into_iter().flatten().enumerate() {
             let Some(uri) = image["uri"].as_str() else { continue };
             let path = source
@@ -976,7 +989,7 @@ mod tests {
             after["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"],
             1
         );
-        assert_eq!(after["images"][0]["uri"], "overrides/0000000000000001.png");
+        assert_eq!(after["images"][0]["uri"], "overrides/mod-0000000000000001.png");
         assert!(after["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"].is_null());
         assert_eq!(after["meshes"][0]["primitives"][0]["attributes"]["_COLOR0"], 1);
         assert_eq!(after["meshes"][0]["primitives"][1], doc["meshes"][0]["primitives"][1]);
@@ -1026,11 +1039,11 @@ mod tests {
         assert_eq!(overlay(&source, &preview, &textures).unwrap(), [1]);
         let (after, bin) = crate::model_group::read(&preview).unwrap();
         assert_eq!(bin, [1, 2, 3, 4]);
-        assert_eq!(after["images"][0]["uri"], "overrides/0000000000000001.png");
+        assert_eq!(after["images"][0]["uri"], "overrides/mod-0000000000000001.png");
         assert_eq!(after["images"][1], before["images"][1]);
         assert_eq!(after["materials"], doc["materials"]);
         assert_eq!(
-            std::fs::read(dest.join("overrides/0000000000000001.png")).unwrap(),
+            std::fs::read(dest.join("overrides/mod-0000000000000001.png")).unwrap(),
             b"edited image"
         );
         assert_eq!(std::fs::read(&source).unwrap(), source_bytes);

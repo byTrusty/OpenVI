@@ -175,10 +175,11 @@ class Page {
     this.mesh.matrixAutoUpdate = false;
     this.mesh.matrixWorldAutoUpdate = false;
     // What is see-through over what is not.
-    this.mesh.renderOrder = kind === 2 ? 1 : 0;
+    this.mesh.renderOrder = kind === 3 ? 1 : 0;
+    if (kind === 2) this.mesh.renderOrder = 2;
     this.mesh.userData['page'] = this;
     // Glass and water let the sun through.
-    this.mesh.castShadow = kind !== 2;
+    this.mesh.castShadow = kind < 2;
     this.mesh.receiveShadow = true;
     // Leaves cast the shadow of their shape, not of their cards.
     if (kind === 1) this.mesh.customDepthMaterial = depthOf(layers.texture);
@@ -271,8 +272,12 @@ function materialOf(texture: THREE.Texture, kind: number, bothSides: boolean): T
   const material = new THREE.MeshLambertMaterial({
     vertexColors: true,
     side: bothSides || kind !== 0 ? THREE.DoubleSide : THREE.FrontSide,
-    transparent: kind === 2,
-    depthWrite: kind !== 2,
+    transparent: kind >= 2,
+    depthWrite: kind < 2,
+    // Native layers share their base's triangles; keep the overlay in front without flicker.
+    polygonOffset: kind === 3,
+    polygonOffsetFactor: kind === 3 ? -1 : 0,
+    polygonOffsetUnits: kind === 3 ? -1 : 0,
     // Two passes would prepare the material anew for each, every frame.
     forceSinglePass: true,
     // The edges of leaves, smoothed as those of triangles are.
@@ -303,7 +308,7 @@ function materialOf(texture: THREE.Texture, kind: number, bothSides: boolean): T
         'void main() {',
         'uniform mediump sampler2DArray layers;\nvarying vec3 vTile;\nvoid main() {\n  vec4 texel = texture(layers, vTile);',
       )
-      .replace('#include <map_fragment>', look[kind] ?? '');
+      .replace('#include <map_fragment>', look[kind] ?? 'diffuseColor *= texel;');
   };
   material.customProgramCacheKey = () => `world:${kind}`;
   return material;
@@ -402,6 +407,7 @@ export class WorldModels {
 
   private async load(list: [number, { far: boolean }][]) {
     const keys = list.map(([key]) => key);
+    const requested = new Map(keys.map((key) => [key, this.models.get(key)]));
     try {
       const buffer = await this.source.models(
         keys,
@@ -414,7 +420,7 @@ export class WorldModels {
       if (this.gone()) return;
       for (const { key, name, centre, radius, parts } of read) {
         const model = this.models.get(key);
-        if (!model) continue;
+        if (!model || model !== requested.get(key)) continue;
         model.name = name;
         if (parts.length === 0) {
           model.state = 'missing';
@@ -430,7 +436,7 @@ export class WorldModels {
       this.error = String(failure);
       for (const key of keys) {
         const model = this.models.get(key);
-        if (model?.state === 'loading') model.state = 'missing';
+        if (model?.state === 'loading' && model === requested.get(key)) model.state = 'missing';
       }
     }
   }
@@ -560,6 +566,23 @@ export class WorldModels {
       if (owner) return { ...owner, distance, object };
     }
     return null;
+  }
+
+  /** Refresh changed assets without losing cells, camera, or unrelated loaded models. */
+  invalidate(keys: readonly number[]) {
+    for (const key of keys) {
+      const model = this.models.get(key);
+      if (!model) continue;
+      for (const instances of model.drawn.values()) {
+        model.parts.forEach(({ page }, index) => {
+          const instance = instances[index];
+          if (instance !== undefined) page.take(instance);
+        });
+      }
+      for (const { page, geometry } of model.parts) page.remove(geometry);
+      this.vertices -= model.vertices;
+      this.models.delete(key);
+    }
   }
 
   dispose() {

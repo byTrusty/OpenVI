@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
+import { modRunnerKey } from './mods';
 import type { Weather } from './weather';
 
 export type MapSummary = {
@@ -57,7 +58,13 @@ export type MapArea = { manifest: string; entities: number; models: number; miss
 
 /** The area within `radius` metres of `(x, y)` in 3D (its models are exported the first time: a minute or more). */
 export function mapArea(root: string, x: number, y: number, radius: number): Promise<MapArea> {
-  return invoke<MapArea>('map_area_preview', { root, x, y, radius });
+  return invoke<MapArea>('map_area_preview', {
+    root,
+    x,
+    y,
+    radius,
+    runner: localStorage.getItem(modRunnerKey) || null,
+  });
 }
 
 /** How detailed a cell is: up close, from a few hundred metres, from kilometres. */

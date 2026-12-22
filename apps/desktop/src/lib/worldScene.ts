@@ -42,6 +42,7 @@ export type WorldStatus = {
 };
 
 export type WorldHandle = {
+  invalidateModels: (keys: readonly number[]) => void;
   /** Pause drawing, input and new streaming work without discarding the loaded world. */
   setActive: (active: boolean) => void;
   /** Hour of the day, 0 to 24: the sun, the sky, the light. */
@@ -783,7 +784,10 @@ export function mountWorld(
       }
     }
     for (const [id, change] of inspection.entries()) {
-      const { model, info } = change.context;
+      const { info } = change.context;
+      const model = models.get(change.context.model.key);
+      if (!model || model.state !== 'ready') continue;
+      change.context.model = model;
       model.seen = performance.now();
       if (change.hidden || !inSight(model, change.matrix, 0)) continue;
       model.next.push({ id, matrix: change.matrix });
@@ -964,6 +968,13 @@ export function mountWorld(
   framesLoop.setActive(true);
 
   const handle: WorldHandle = {
+    invalidateModels(keys) {
+      if (selected && keys.includes(selected.model.key)) {
+        handle.unpick();
+        onPick(null);
+      }
+      models.invalidate(keys);
+    },
     setActive(shown) {
       if (life.disposed || active === shown) return;
       active = shown;

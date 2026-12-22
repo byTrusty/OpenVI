@@ -67,6 +67,7 @@ pub fn copy_model(glb: &Path, allowed_root: &Path, dest: &Path) -> Result<PathBu
     let json = bytes.get(20..end).context("GLB JSON is truncated")?;
     let mut document: serde_json::Value = serde_json::from_slice(json)?;
     let mut files = Vec::new();
+    let mut aliases = HashMap::new();
     let mut mapped: HashMap<PathBuf, String> = HashMap::new();
     let mut names: HashSet<String> = std::fs::read_dir(folder.join("textures"))
         .into_iter()
@@ -159,6 +160,7 @@ pub fn copy_model(glb: &Path, allowed_root: &Path, dest: &Path) -> Result<PathBu
                 .flat_map(|m| m.values_mut())
             {
                 let Some(file) = slot["file"].as_str() else { continue };
+                let original_uri = file.to_owned();
                 let relative = image_path(file)?;
                 let source = folder
                     .ancestors()
@@ -189,12 +191,16 @@ pub fn copy_model(glb: &Path, allowed_root: &Path, dest: &Path) -> Result<PathBu
                         mapped.insert(source, relative.clone());
                         relative
                     };
+                    aliases.insert(original_uri, relative.clone());
                     slot["file"] = relative.into();
                 }
             }
         }
         std::fs::write(dest.join("materials.json"), serde_json::to_vec(&report)?)?;
     }
+    // Shader extras also name secondary colour maps and palettes which PBR's image table
+    // does not reference. Keep those bindings portable for the Map's layered materials.
+    remap_strings(&mut document, &aliases);
     let mut json = serde_json::to_vec(&document)?;
     json.resize(json.len().next_multiple_of(4), b' ');
     let length = 20 + json.len() + bytes.len() - end;
@@ -215,6 +221,27 @@ pub fn copy_model(glb: &Path, allowed_root: &Path, dest: &Path) -> Result<PathBu
         }))?,
     )?;
     Ok(target)
+}
+
+fn remap_strings(value: &mut serde_json::Value, mapped: &HashMap<String, String>) {
+    match value {
+        serde_json::Value::String(s) => {
+            if let Some(next) = mapped.get(s) {
+                *s = next.clone();
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                remap_strings(value, mapped);
+            }
+        }
+        serde_json::Value::Object(values) => {
+            for value in values.values_mut() {
+                remap_strings(value, mapped);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Copy package files while consolidating image metadata in model-textures.json.
@@ -254,19 +281,20 @@ mod tests {
         std::fs::create_dir_all(&textures).unwrap();
         std::fs::write(textures.join("body paint.png"), b"synthetic image").unwrap();
         std::fs::write(textures.join("body paint.json"), b"{}").unwrap();
-        std::fs::write(textures.join("roughness.png"), b"packed mask").unwrap();
+        std::fs::write(textures.join("roughness mask.png"), b"packed mask").unwrap();
         std::fs::write(
             model.join("materials.json"),
             serde_json::to_vec(&serde_json::json!({"materials":[{
                 "textures":{"diffusetex":{"file":"textures/body paint.png","status":"ok"},
-                    "speculartex":{"file":"textures/roughness.png","status":"ok"}}
+                    "speculartex":{"file":"textures/roughness mask.png","status":"ok"}}
             }]}))
             .unwrap(),
         )
         .unwrap();
         let json = serde_json::json!({ "asset": { "version": "2.0" }, "images": [
             { "uri": "../../../textures/body%20paint.png" }, { "uri": "../../../textures/body%20paint.png" }],
-            "textures": [{ "source": 0 }], "materials": [{ "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } }] });
+            "textures": [{ "source": 0 }], "materials": [{ "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } },
+                "extras":{"textures":[{"png":"textures/roughness mask.png","param":4}]}}] });
         let source = model.join("model.glb");
         std::fs::write(&source, crate::fixtures::glb(&json, &[1, 2, 3, 4])).unwrap();
         let dest = root.join("out");
@@ -274,7 +302,14 @@ mod tests {
         let bytes = std::fs::read(target).unwrap();
         let end = 20 + word(&bytes, 12).unwrap() as usize;
         let actual: serde_json::Value = serde_json::from_slice(&bytes[20..end]).unwrap();
-        assert_eq!(actual["materials"], json["materials"]);
+        assert_eq!(
+            actual["materials"][0]["pbrMetallicRoughness"],
+            json["materials"][0]["pbrMetallicRoughness"]
+        );
+        assert_eq!(
+            actual["materials"][0]["extras"]["textures"][0]["png"],
+            "textures/roughness mask.png"
+        );
         assert_eq!(actual["textures"], json["textures"]);
         assert_eq!(actual["images"][0]["uri"], "textures/body_paint.png");
         assert_eq!(actual["images"][0], actual["images"][1]);

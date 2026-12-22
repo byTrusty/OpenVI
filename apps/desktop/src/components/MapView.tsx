@@ -47,6 +47,8 @@ async function loadMap(root: string): Promise<MapData> {
  * lights up the entities whose model matches; a click shows an entity, whose model can be found in the explorer.
  */
 export function MapView({
+  editMode,
+  modRevision,
   root,
   active,
   filter,
@@ -54,6 +56,8 @@ export function MapView({
   focus,
 }: {
   root: string;
+  editMode: boolean;
+  modRevision: number;
   active: boolean;
   filter: string;
   onFind: (model: string) => void;
@@ -89,13 +93,23 @@ export function MapView({
   /** The 3D area or the world replace the map: its scene is mounted again when the map comes back. */
   const mapHidden = area !== null || world !== null;
 
+  const areaRequest = useRef(0);
   function openArea(x: number, y: number) {
+    const request = ++areaRequest.current;
     setArea({ state: 'loading', x, y });
     mapArea(root, x, y, 100).then(
-      (value) => setArea({ state: 'ready', x, y, value }),
-      (error: unknown) => setArea({ state: 'failed', error: String(error) }),
+      (value) => {
+        if (areaRequest.current === request) setArea({ state: 'ready', x, y, value });
+      },
+      (error: unknown) => {
+        if (areaRequest.current === request) setArea({ state: 'failed', error: String(error) });
+      },
     );
   }
+
+  useEffect(() => {
+    if (area?.state === 'ready' || area?.state === 'loading') openArea(area.x, area.y);
+  }, [editMode, modRevision]);
 
   useEffect(() => {
     if (loaded.state !== 'ready' || !host.current || mapHidden) return;
@@ -216,6 +230,8 @@ export function MapView({
   if (world) {
     return (
       <WorldView
+        editMode={editMode}
+        modRevision={modRevision}
         root={root}
         active={active}
         points={points}
@@ -230,7 +246,10 @@ export function MapView({
     const back = (
       <button
         type="button"
-        onClick={() => setArea(null)}
+        onClick={() => {
+          areaRequest.current++;
+          setArea(null);
+        }}
         className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
       >
         <ArrowLeft className="size-3.5" />

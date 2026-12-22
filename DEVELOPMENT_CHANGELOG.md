@@ -5,6 +5,29 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.20 — Map mod previews and organized imports (development)
+
+- In Edit Mode, the Map's world and bounded-area previews layer enabled, tracked model and texture
+  replacements over existing placements. Turning Edit Mode off restores original previews. Refresh only
+  affected model/texture users and in-flight requests; retain the camera, cells and unrelated loaded geometry.
+- Keep preview overlays isolated from original archives, installed imports and shared model exports.
+  Imported images use content identities so the map does not substitute their original stock textures.
+  Asset files without map placements do not gain new placements; add-on registration remains unfinished.
+- The world renderer composites native two-layer wall materials with their own UV sets and palette
+  colours. Standard wall paint uses COLOR1.r and the next palette row indexed by COLOR1.a; retain the
+  separate prop mask layout. Draw the second layer after its opaque base with depth bias, instead of
+  flattening HD walls to the first grey layer. Keep shader-only texture bindings portable in mod previews.
+- Increase the default window to 1480 x 860 and wrap the section tabs at narrower sizes so the Mod Viewer
+  label remains accessible when Edit Mode is enabled.
+- Organize the Mod Viewer with persistent named groups, bulk assignment, short display titles, group
+  and item ordering, collapse controls and name/type sorting. Native filenames and load order are unchanged.
+- Validation: 67 frontend and 190 native tests, type checks, lint and strict workspace Clippy pass.
+  The isolated HD/LOD/SLOD plus texture-only billboard check restores original payloads exactly and
+  reproduces imported payloads on repeated activation. UI checks confirm the warehouse edit in Map,
+  original/Edit Mode switching, the visible Mod Viewer tab, and saved groups/titles across reinstall.
+- Source update authorized for push. Buffalo lighting remains a live game validation task; mod-pack and
+  Explorer work precede the README rewrite. No public release or tag.
+
 ## 0.32.19 — Preserve HD model composition on import (development)
 
 - Keep original native buffers, shading and vertex colours on unchanged model geometry by default.

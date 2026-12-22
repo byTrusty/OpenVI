@@ -9,6 +9,7 @@ import {
   type ModSelection,
   modEnvironment,
   modRunnerKey,
+  notifyModChanges,
 } from '../lib/mods';
 import { useModDescriptions } from '../lib/useModDescriptions';
 import { ModCard } from './ModCard';
@@ -67,6 +68,7 @@ export function ModsDialog({
     setMessage(null);
     try {
       setEnvironment(await action());
+      notifyModChanges();
       if (success) setMessage(success);
     } catch (error) {
       setError(String(error));

@@ -560,6 +560,11 @@ fn world_models_batch(
     let scratch = crate::scratch::Scratch::new(work_dir)?;
     let workspace = Workspace::new(game_root, work_dir);
     let shelf = Shelf::load(&workspace.index_dir())?;
+    let snapshot = crate::world_mods::current(texture_scope);
+    for key in keys {
+        let name = shelf.entry(*key).and_then(|entry| entry.name).unwrap_or_default();
+        crate::world_mods::register(texture_scope, *key, name, None);
+    }
     let glbs = model_glbs_to(&workspace, game_root, work_dir, keys, |_, _| {}, Some(scratch.path()))?;
     let meshes: Vec<Vec<u8>> = keys
         .par_iter()
@@ -568,7 +573,27 @@ fn world_models_batch(
             let far = far.get(at).copied().unwrap_or(false);
             match glbs.get(key) {
                 Some(glb) => {
-                    if let Some(mesh) = crate::bake::direct_model(game_root, texture_scope, glb, far)? {
+                    let entry = shelf.entry(*key).context("missing map resource")?;
+                    let hashes = crate::world_mods::references(glb)?;
+                    let name = entry.name.clone().unwrap_or_default();
+                    crate::world_mods::register(texture_scope, *key, name.clone(), Some(hashes.clone()));
+                    if snapshot.affects(&name, &hashes) {
+                        return snapshot.bake(
+                            game_root,
+                            work_dir,
+                            texture_scope,
+                            &entry,
+                            &scratch.path().join(format!("mod-{key}")),
+                            far,
+                            &hashes,
+                        );
+                    }
+                    if let Some(mesh) =
+                        crate::bake::direct_model_with_palettes(game_root, texture_scope, glb, far, || {
+                            let entry = shelf.entry(*key).context("missing map resource")?;
+                            crate::bake::native_palettes(&workspace.resolve(MAP_ARCHIVE)?.path, &entry)
+                        })?
+                    {
                         return Ok(mesh);
                     }
                     // Preset-driven/unsupported materials retain the existing complete converter.

@@ -71,7 +71,7 @@ export function SectionTabs({
       aria-label="Sections"
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="flex h-8 shrink-0 [scrollbar-width:none] items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-border px-2"
+      className="flex min-h-8 shrink-0 flex-wrap items-end gap-x-1 border-b border-border px-2"
     >
       {sectionGroups
         .map((group) => group.filter((section) => section.id !== 'mods' || editMode))

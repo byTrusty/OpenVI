@@ -42,6 +42,7 @@ export function modPreview(game: string, runner: string, id: string, selection: 
 export const modRunnerKey = 'openvi.modRunner';
 declare global {
   interface WindowEventMap {
+    'openvi-mods-changed': CustomEvent;
     'openvi-import-texture': CustomEvent<{ key: string; normal: boolean }>;
     'openvi-import-model': CustomEvent<{ model: string; modelSource?: ModelImportSource }>;
   }
@@ -54,4 +55,12 @@ export function requestModelImport(model: string, modelSource?: ModelImportSourc
 }
 export function modEnvironment(game: string, runner: string): Promise<ModEnvironment> {
   return invoke('mod_environment', { game, runner });
+}
+
+export type MapModPreview = { changed: number[]; models: number; textures: number; warnings: string[] };
+export function mapModPreview(game: string, view: string, enabled: boolean): Promise<MapModPreview> {
+  return invoke('mod_map_preview', { game, view, enabled, runner: localStorage.getItem(modRunnerKey) || null });
+}
+export function notifyModChanges() {
+  window.dispatchEvent(new CustomEvent('openvi-mods-changed'));
 }

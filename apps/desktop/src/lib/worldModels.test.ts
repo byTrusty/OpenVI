@@ -91,3 +91,27 @@ test('repeated placements of the same asset require only one decode request', as
   assert.equal(pending.length, 1);
   models.dispose();
 });
+
+test('mod refresh keeps unrelated models and late original responses cannot overwrite a new request', async () => {
+  const { models, pending } = fixture();
+  models.want(42, 0, false);
+  models.want(43, 1, false);
+  models.pump();
+  const untouched = models.get(43);
+  models.invalidate([42]);
+  models.want(42, 0, false);
+  models.pump();
+  const replacement = models.get(42);
+  assert.equal(pending.length, 3);
+  pending[0]?.finish();
+  await setImmediate();
+  assert.equal(models.get(42), replacement);
+  assert.equal(replacement?.state, 'loading');
+  assert.equal(models.get(43), untouched);
+  pending[2]?.finish();
+  await setImmediate();
+  assert.equal(replacement?.state, 'missing');
+  pending[1]?.finish();
+  await setImmediate();
+  models.dispose();
+});

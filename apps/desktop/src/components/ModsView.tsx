@@ -2,10 +2,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { RefreshCw, Settings2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { modDescription } from '../lib/modDescription';
-import { type ModEnvironment, type ModSelection, modEnvironment, modRunnerKey } from '../lib/mods';
+import { type ModEnvironment, type ModSelection, modEnvironment, modRunnerKey, notifyModChanges } from '../lib/mods';
 import { useModDescriptions } from '../lib/useModDescriptions';
-import { ModCard } from './ModCard';
+import { ModGroups } from './ModGroups';
 import { ModPreview } from './ModPreview';
 
 export function ModsView({
@@ -82,6 +81,7 @@ export function ModsView({
       );
       if (remove && selected === id) setSelected(null);
       setRevision((value) => value + 1);
+      notifyModChanges();
     } catch (error) {
       setError(String(error));
     } finally {
@@ -89,12 +89,6 @@ export function ModsView({
     }
   }
   const entry = environment?.entries.find((entry) => entry.id === selected);
-  const entries =
-    environment?.entries.filter((entry) =>
-      `${entry.name} ${entry.detail} ${modDescription(entry, assets[entry.id])}`
-        .toLowerCase()
-        .includes(filter.toLowerCase()),
-    ) ?? [];
   return (
     <div className="flex min-h-0 min-w-0 flex-1" aria-label="Mod Viewer">
       <aside aria-label="Imported mods" className="flex w-80 shrink-0 flex-col border-r border-border bg-card">
@@ -125,26 +119,18 @@ export function ModsView({
             {error}
           </p>
         )}
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
-          {entries.map((entry) => (
-            <ModCard
-              key={entry.id}
-              entry={entry}
-              assets={assets[entry.id]}
-              compact
-              selected={selected === entry.id}
-              busy={busy}
-              canChange={editMode}
-              onOpen={() => {
-                setSelected(entry.id);
-              }}
-              onChange={(remove, enabled) => void change(entry.id, remove, enabled)}
-            />
-          ))}
-          {environment && entries.length === 0 && (
-            <p className="p-2 text-xs text-muted-foreground">No imports match this filter.</p>
-          )}
-        </div>
+        <ModGroups
+          game={game}
+          runner={runner}
+          entries={environment?.entries ?? []}
+          assets={assets}
+          filter={filter}
+          selected={selected}
+          busy={busy}
+          editMode={editMode}
+          onSelect={setSelected}
+          onChange={(id, remove, enabled) => void change(id, remove, enabled)}
+        />
       </aside>
       {entry ? (
         <ModPreview

@@ -9,6 +9,56 @@ use sixng_core::ttpf::Ttpf;
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("map-mod-preview") if args.len() >= 6 => {
+            use openvi_formats::{area, bake, world_mods};
+            let game = Path::new(&args[2]);
+            let work = Path::new(&args[3]);
+            let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&args[4])?)?;
+            let paths = |key: &str| {
+                manifest[key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(std::path::PathBuf::from))
+                    .collect::<Vec<_>>()
+            };
+            let keys = args[5..]
+                .iter()
+                .map(|s| s.parse::<u64>())
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let scope = work.join("diagnostic-map-scope");
+            bake::reset(&scope);
+            world_mods::configure(&scope, world_mods::Snapshot::default());
+            let original = area::world_models(game, work, &scope, &keys, &vec![false; keys.len()])?;
+            let update =
+                world_mods::configure(&scope, world_mods::Snapshot::read(&paths("assets"), &paths("textures")));
+            let imported = area::world_models(game, work, &scope, &keys, &vec![false; keys.len()])?;
+            if let Some(folder) = std::env::var_os("OPENVI_MAP_AUDIT_OUT") {
+                let folder = Path::new(&folder);
+                std::fs::create_dir_all(folder)?;
+                std::fs::write(folder.join("original.bin"), &original)?;
+                std::fs::write(folder.join("imported.bin"), &imported)?;
+            }
+            anyhow::ensure!(original != imported, "Enabled imports did not change the map payload");
+            let disabled = world_mods::configure(&scope, world_mods::Snapshot::default());
+            let reverted = area::world_models(game, work, &scope, &keys, &vec![false; keys.len()])?;
+            anyhow::ensure!(original == reverted, "Original map payload did not restore exactly");
+            let enabled_again =
+                world_mods::configure(&scope, world_mods::Snapshot::read(&paths("assets"), &paths("textures")));
+            let again = area::world_models(game, work, &scope, &keys, &vec![false; keys.len()])?;
+            anyhow::ensure!(
+                again == imported,
+                "Repeated Edit Mode activation changed the imported map payload"
+            );
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &serde_json::json!({"enabled":update,"disabled":disabled,"originalBytes":original.len(),"importedBytes":imported.len(),"revertedExactly":true,"repeatEnabledExactly":true,"enabledAgain":enabled_again})
+                )?
+            );
+            bake::release(&scope);
+            world_mods::release(&scope);
+        }
         Some("mod-owners") if args.len() >= 4 => {
             let r = openvi_formats::mod_preview::resource(Path::new(&args[2]))?;
             let wanted: BTreeSet<_> = args[3..]

@@ -44,6 +44,7 @@ pub mod texture_import;
 pub mod weapons;
 pub mod weather;
 pub mod world;
+pub mod world_mods;
 
 use std::path::Path;
 use std::sync::Arc;

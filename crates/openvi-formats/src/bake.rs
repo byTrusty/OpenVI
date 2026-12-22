@@ -27,6 +27,8 @@ pub enum Kind {
     /// Drawn where the alpha of its texture is enough.
     Cut = 1,
     Glass = 2,
+    /// The second colour layer of an opaque native material, composited after its base.
+    Layer = 3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,18 +102,35 @@ pub fn texture(work_dir: &Path, key: u64) -> Result<Vec<u8>> {
 pub fn model(game_root: &Path, work_dir: &Path, glb: &Path, far: bool) -> Result<Option<Vec<u8>>> {
     let bytes = std::fs::read(glb)?;
     let mut queue_error = None;
-    let parts = parts(&bytes, |uri, alpha| {
-        let path = beside(glb, uri);
-        match bake_texture(game_root, work_dir, &path, alpha, if far { 256 } else { 512 }) {
-            Ok(key) => key,
-            Err(error) => {
-                if error.to_string().starts_with("Map texture upload queue") {
-                    queue_error = Some(error);
+    let mut palettes = HashMap::new();
+    let parts = parts_with_palettes(
+        &bytes,
+        |uri, alpha| {
+            let path = image_beside(glb, uri);
+            match bake_texture(game_root, work_dir, &path, alpha, if far { 256 } else { 512 }) {
+                Ok(key) => key,
+                Err(error) => {
+                    if error.to_string().starts_with("Map texture upload queue") {
+                        queue_error = Some(error);
+                    }
+                    0
                 }
-                0
             }
-        }
-    })?;
+        },
+        |material| {
+            let slot = palette_slot(material)?;
+            let uri = slot["png"].as_str()?;
+            let path = image_beside(glb, uri);
+            palettes
+                .entry(path.clone())
+                .or_insert_with(|| {
+                    image::open(path)
+                        .ok()
+                        .map(|im| im.to_rgba8().pixels().map(|p| p.0).collect())
+                })
+                .clone()
+        },
+    )?;
     if let Some(error) = queue_error {
         return Err(error);
     }
@@ -121,6 +140,16 @@ pub fn model(game_root: &Path, work_dir: &Path, glb: &Path, far: bool) -> Result
 /// Map-only conversion from the decoder's geometry-only GLB. Unsupported material semantics
 /// return None so the caller can use its normal exporter. This never changes a native asset.
 pub fn direct_model(game_root: &Path, work_dir: &Path, glb: &Path, far: bool) -> Result<Option<Vec<u8>>> {
+    direct_model_with_palettes(game_root, work_dir, glb, far, || Ok(HashMap::new()))
+}
+
+pub(crate) fn direct_model_with_palettes(
+    game_root: &Path,
+    work_dir: &Path,
+    glb: &Path,
+    far: bool,
+    palettes: impl FnOnce() -> Result<HashMap<u64, Vec<[u8; 4]>>>,
+) -> Result<Option<Vec<u8>>> {
     let bytes = std::fs::read(glb)?;
     let mut means = HashMap::new();
     let Some(prepared) = prepare_direct_with_mean(&bytes, |key| {
@@ -129,23 +158,47 @@ pub fn direct_model(game_root: &Path, work_dir: &Path, glb: &Path, far: bool) ->
     else {
         return Ok(None);
     };
+    let doc = Glb::read(&prepared)?;
+    let palettes = if doc.json["materials"].as_array().into_iter().flatten().any(two_layer) {
+        palettes()?
+    } else {
+        HashMap::new()
+    };
+    // A caller without source palettes must use the full exporter, never paint a tinted wall white.
+    if palettes.is_empty()
+        && doc.json["materials"].as_array().into_iter().flatten().any(|material| {
+            two_layer(material)
+                && palette_slot(material).is_some_and(|p| p["status"].as_str().is_some_and(|s| s.contains("embedded")))
+        })
+    {
+        return Ok(None);
+    }
     let mut failure = None;
-    let parts = parts(&prepared, |uri, alpha| {
-        let Some(hash) = uri
-            .strip_prefix("openvi-ttpf:")
-            .and_then(|hash| u64::from_str_radix(hash, 16).ok())
-        else {
-            failure = Some(anyhow::anyhow!("unexpected map texture reference"));
-            return 0;
-        };
-        match bake_native_texture(game_root, work_dir, hash, alpha, if far { 256 } else { 512 }) {
-            Ok(key) => key,
-            Err(error) => {
-                failure = Some(error);
-                0
+    let parts = parts_with_palettes(
+        &prepared,
+        |uri, alpha| {
+            let Some(hash) = uri
+                .strip_prefix("openvi-ttpf:")
+                .and_then(|hash| u64::from_str_radix(hash, 16).ok())
+            else {
+                failure = Some(anyhow::anyhow!("unexpected map texture reference"));
+                return 0;
+            };
+            match bake_native_texture(game_root, work_dir, hash, alpha, if far { 256 } else { 512 }) {
+                Ok(key) => key,
+                Err(error) => {
+                    failure = Some(error);
+                    0
+                }
             }
-        }
-    })?;
+        },
+        |material| {
+            let key = palette_slot(material)?["hash64"]
+                .as_str()
+                .and_then(|s| u64::from_str_radix(s, 16).ok())?;
+            palettes.get(&key).cloned()
+        },
+    )?;
     if let Some(error) = failure {
         if error.to_string().starts_with("Map texture upload queue") {
             return Err(error);
@@ -297,6 +350,13 @@ fn prepare_direct_with_mean(bytes: &[u8], mut mean: impl FnMut(u64) -> Option<[f
         }
         look.insert("baseColorTexture".into(), serde_json::json!({"index": index}));
         material["pbrMetallicRoughness"] = Value::Object(look);
+        for slot in material["extras"]["textures"].as_array_mut().into_iter().flatten() {
+            if slot["status"] == "found (PNG output off)"
+                && let Some(hash) = slot["hash64"].as_str()
+            {
+                slot["png"] = format!("openvi-ttpf:{hash}").into();
+            }
+        }
     }
     doc["materials"] = materials.into();
     doc["images"] = images.into();
@@ -334,6 +394,88 @@ fn beside(glb: &Path, uri: &str) -> PathBuf {
         }
     }
     path
+}
+
+fn image_beside(glb: &Path, uri: &str) -> PathBuf {
+    let direct = beside(glb, uri);
+    if direct.is_file() {
+        return direct;
+    }
+    glb.parent()
+        .into_iter()
+        .flat_map(Path::ancestors)
+        .map(|base| base.join(uri))
+        .find(|p| p.is_file())
+        .unwrap_or(direct)
+}
+
+/// The palette supplied to the material, rather than a single global wall colour.
+fn palette_slot(material: &Value) -> Option<&Value> {
+    material["extras"]["textures"]
+        .as_array()?
+        .iter()
+        .find(|t| t["param_hash"] == "2c8d7182")
+}
+fn two_layer(material: &Value) -> bool {
+    matches!(
+        material["extras"]["shader_name_hash"].as_str(),
+        Some("77d8ab27" | "b217b263" | "1251cae5" | "cd8ceb5e" | "4f0b809b" | "89c8fe07")
+    ) && material["extras"]["multilayer"]["layers"]
+        .as_array()
+        .is_some_and(|v| v.len() == 2)
+}
+fn layer_uri(material: &Value, layer: usize) -> Option<&str> {
+    let param = &material["extras"]["multilayer"]["layers"][layer]["colour"]["param"];
+    material["extras"]["textures"]
+        .as_array()?
+        .iter()
+        .find(|t| &t["param"] == param)?["png"]
+        .as_str()
+}
+
+/// Read a source model's small embedded palettes only when a layered map material needs them.
+/// This uses the same unencrypted resource reader as the existing model exporter.
+pub(crate) fn native_palettes(archive: &Path, entry: &sixng_core::scan::Entry) -> Result<HashMap<u64, Vec<[u8; 4]>>> {
+    let r = sixng_core::resource::Resource::load(archive, entry)?;
+    let members = sixng_core::drawable::dictionary_members(&r);
+    let root = if let Some((_, member)) = entry.id.split_once('#') {
+        members
+            .iter()
+            .find(|m| m.name.eq_ignore_ascii_case(member))
+            .map(|m| m.root)
+    } else if members.is_empty() {
+        Some(if entry.rtype.as_deref() == Some("ft") {
+            r.sys_off(r.u64(0x18)).unwrap_or(0)
+        } else {
+            0
+        })
+    } else {
+        None
+    };
+    let mut owned = HashSet::new();
+    if let Some(root) = root
+        && let Some(group) = r.sys_off(r.u64(root + 0x10))
+        && let Some(table) = r.sys_off(r.u64(group + 0x30))
+    {
+        for at in [table, table + 8] {
+            if let Some(palette) = r.sys_off(r.u64(at))
+                && r.u32(palette + 0x10) == 0x982
+            {
+                owned.insert(palette as u64);
+            }
+        }
+    }
+    let mut found = HashMap::new();
+    for texture in sixng_core::texture::find_textures(&r)
+        .into_iter()
+        .filter(|t| t.height == 1 && (owned.contains(&t.struct_off) || (owned.is_empty() && members.is_empty())))
+    {
+        if let Some(key) = sixng_core::texture::embedded_hash(&r, &texture) {
+            let rgba = sixng_core::texture::embedded_rgba(&r, &texture)?;
+            found.insert(key, rgba.as_chunks::<4>().0.to_vec());
+        }
+    }
+    Ok(found)
 }
 
 /// The sphere around the parts (centre, radius), then each: how it is drawn, its texture, its vertices and its indices.
@@ -542,10 +684,19 @@ impl<'a> Glb<'a> {
 }
 
 /// The parts of a GLB; `texture` gives the key of an image (by its URI, and whether its alpha matters).
-fn parts(bytes: &[u8], mut texture: impl FnMut(&str, bool) -> u64) -> Result<Vec<Part>> {
+#[cfg(test)]
+fn parts(bytes: &[u8], texture: impl FnMut(&str, bool) -> u64) -> Result<Vec<Part>> {
+    parts_with_palettes(bytes, texture, |_| None)
+}
+fn parts_with_palettes(
+    bytes: &[u8],
+    mut texture: impl FnMut(&str, bool) -> u64,
+    mut palette: impl FnMut(&Value) -> Option<Vec<[u8; 4]>>,
+) -> Result<Vec<Part>> {
     let glb = Glb::read(bytes)?;
     let mut parts: HashMap<(Kind, bool, u64), Part> = HashMap::new();
     let mut keys: HashMap<(String, bool), u64> = HashMap::new();
+    let mut layers = Vec::new();
     for (mesh, matrix) in glb.meshes() {
         for primitive in glb.json["meshes"][mesh]["primitives"].as_array().into_iter().flatten() {
             let attributes = &primitive["attributes"];
@@ -628,9 +779,67 @@ fn parts(bytes: &[u8], mut texture: impl FnMut(&str, bool) -> u64) -> Result<Vec
             if normals.is_none() {
                 face(part, first as usize, indices.len());
             }
+            if kind == Kind::Opaque
+                && two_layer(material)
+                && let Some(uri) = layer_uri(material, 1)
+                && let Some((uv1, 2)) = glb.floats(&attributes["TEXCOORD_1"])
+                && let Some((mask, 4)) = glb.floats(&attributes["_COLOR0"])
+            {
+                let colour1 = glb.floats(&attributes["_COLOR1"]);
+                let palette = palette(material);
+                let reverse = material["extras"]["shader_name_hash"] == "89c8fe07";
+                let normalised = glb.json["accessors"][attributes["_COLOR0"].as_u64().unwrap_or(u64::MAX) as usize]["normalized"]
+                    == true;
+                let scale = if normalised { 1.0 } else { 1.0 / 255.0 };
+                let vertices: Vec<_> = part.vertices[first as usize..].iter().enumerate().map(|(at, vertex)| {
+                    let mut vertex = *vertex;
+                    vertex.uv = [uv1.get(at * 2).copied().unwrap_or(0.0), uv1.get(at * 2 + 1).copied().unwrap_or(0.0)];
+                    let alpha = mask.get(at * 4 + 3).copied().unwrap_or(0.0) * scale;
+                    // Standard two-layer shaders take their paint mask from raw COLOR1.r;
+                    // COLOR0.a has another material role. prop_2lyr uses its own layout.
+                    let weight = if reverse { 1.0 - alpha } else {
+                        colour1.as_ref().and_then(|(values, width)| values.get(at * width)).copied()
+                            .map(|v| {
+                                let normalised = glb.json["accessors"][attributes["_COLOR1"].as_u64().unwrap_or(u64::MAX) as usize]["normalized"] == true;
+                                v * if normalised { 1.0 } else { 1.0 / 255.0 }
+                            }).unwrap_or(0.0)
+                    };
+                    // The standard two-layer vertex program loads the second tint from the next
+                    // palette row, indexed by raw COLOR1.a. It is not the base's COLOR0.b tint.
+                    let tint = if reverse { None } else {
+                        colour1.as_ref().and_then(|(values, width)| {
+                            let value = *values.get(at * width + 3)?;
+                            let normalised = glb.json["accessors"][attributes["_COLOR1"].as_u64()? as usize]["normalized"] == true;
+                            let index = (value * if normalised { 255.0 } else { 1.0 }).round() as usize;
+                            let palette = palette.as_ref()?;
+                            let (row, rows) = sixng_core::texture::tint_layout(palette.len() as u32);
+                            palette.get(if rows > 1 { row as usize } else { 0 } + index).copied()
+                        })
+                    };
+                    vertex.colour = tint.unwrap_or([255; 4]);
+                    vertex.colour[3] = (weight.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    vertex
+                }).collect();
+                if vertices.iter().any(|v| v.colour[3] != 0) {
+                    let key = *keys
+                        .entry((uri.to_owned(), false))
+                        .or_insert_with(|| texture(uri, false));
+                    layers.push(Part {
+                        kind: Kind::Layer,
+                        both_sides,
+                        texture: key,
+                        vertices,
+                        indices: indices.clone(),
+                    });
+                }
+            }
         }
     }
-    let mut parts: Vec<Part> = parts.into_values().filter(|part| !part.indices.is_empty()).collect();
+    let mut parts: Vec<Part> = parts
+        .into_values()
+        .chain(layers)
+        .filter(|part| !part.indices.is_empty())
+        .collect();
     if parts
         .iter()
         .flat_map(|part| &part.vertices)
@@ -968,6 +1177,106 @@ mod tests {
         assert!(prepare_direct(&triangle(&material)).unwrap().is_none());
     }
 
+    fn layered_triangle(shader: &str) -> Vec<u8> {
+        let bytes = triangle(&serde_json::json!({
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0}},
+            "extras":{"shader_name_hash":shader,"multilayer":{"layers":[{"colour":{"param":0}},{"colour":{"param":4}}]},
+                "textures":[{"param":4,"png":"layer.png","hash64":"0000000000000004"},
+                    {"param":1,"param_hash":"2c8d7182","hash64":"0000000000000009"}]}
+        }));
+        let glb = Glb::read(&bytes).unwrap();
+        let mut doc = glb.json;
+        let mut bin = glb.binary.to_vec();
+        let mut add = |name: &str, values: &[u8], kind: u32, width: &str, normalised: bool| {
+            let start = bin.len();
+            bin.extend_from_slice(values);
+            bin.resize(bin.len().next_multiple_of(4), 0);
+            let vi = doc["bufferViews"].as_array().unwrap().len();
+            let ai = doc["accessors"].as_array().unwrap().len();
+            doc["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"byteOffset":start,"byteLength":values.len()}));
+            doc["accessors"].as_array_mut().unwrap().push(serde_json::json!({"bufferView":vi,"componentType":kind,"count":3,"type":width,"normalized":normalised}));
+            doc["meshes"][0]["primitives"][0]["attributes"][name] = ai.into();
+        };
+        add(
+            "TEXCOORD_1",
+            &[0.25_f32, 0.5, 0.75, 0.5, 0.25, 1.0]
+                .into_iter()
+                .flat_map(f32::to_le_bytes)
+                .collect::<Vec<_>>(),
+            5126,
+            "VEC2",
+            false,
+        );
+        add(
+            "_COLOR0",
+            if shader == "89c8fe07" {
+                &[255, 0, 1, 0, 255, 0, 1, 128, 255, 0, 1, 255]
+            } else {
+                &[255, 0, 1, 255, 255, 0, 1, 128, 255, 0, 1, 0]
+            },
+            5121,
+            "VEC4",
+            true,
+        );
+        add("_COLOR1", &[0, 0, 0, 1, 128, 0, 0, 2, 255, 0, 0, 3], 5121, "VEC4", true);
+        let mut json = serde_json::to_vec(&doc).unwrap();
+        json.resize(json.len().next_multiple_of(4), b' ');
+        let mut packed = b"glTF".to_vec();
+        for word in [2, (28 + json.len() + bin.len()) as u32, json.len() as u32, 0x4e4f534a] {
+            packed.extend_from_slice(&word.to_le_bytes());
+        }
+        packed.extend(json);
+        packed.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        packed.extend_from_slice(b"BIN\0");
+        packed.extend(bin);
+        packed
+    }
+    #[test]
+    fn native_wall_layers_keep_their_own_uvs_palette_indices_and_blend_mask() {
+        let bytes = layered_triangle("b217b263");
+        let mut palette = vec![[120, 120, 120, 255]; 512];
+        palette[257] = [30, 150, 200, 255];
+        palette[258] = [40, 160, 210, 255];
+        palette[259] = [50, 170, 220, 255];
+        let parts = parts_with_palettes(
+            &bytes,
+            |uri, alpha| {
+                assert!(!alpha);
+                if uri == "layer.png" { 4 } else { 1 }
+            },
+            |_| Some(palette.clone()),
+        )
+        .unwrap();
+        assert_eq!(parts.len(), 2);
+        let base = parts.iter().find(|p| p.kind == Kind::Opaque).unwrap();
+        let layer = parts.iter().find(|p| p.kind == Kind::Layer).unwrap();
+        assert_eq!(layer.indices, vec![0, 1, 2]);
+        assert_eq!(
+            layer.vertices.iter().map(|v| v.position).collect::<Vec<_>>(),
+            base.vertices.iter().map(|v| v.position).collect::<Vec<_>>()
+        );
+        assert_eq!(layer.vertices[1].uv, [0.75, 0.5]);
+        assert_eq!(layer.vertices[0].colour, [30, 150, 200, 0]);
+        assert_eq!(layer.vertices[1].colour, [40, 160, 210, 128]);
+        assert_eq!(layer.vertices[2].colour, [50, 170, 220, 255]);
+        assert_eq!(layer.texture, 4);
+    }
+    #[test]
+    fn prop_overlay_uses_its_inverted_mask_without_tinting_rust_with_the_base_palette() {
+        let parts = parts_with_palettes(
+            &layered_triangle("89c8fe07"),
+            |_, _| 1,
+            |_| Some(vec![[255, 0, 0, 255]; 512]),
+        )
+        .unwrap();
+        let layer = parts.iter().find(|p| p.kind == Kind::Layer).unwrap();
+        assert_eq!(layer.vertices[0].colour, [255, 255, 255, 255]);
+        assert_eq!(layer.vertices[2].colour, [255, 255, 255, 0]);
+    }
+
     #[test]
     fn a_model_is_read_placed_and_packed() {
         let material = serde_json::json!({
@@ -1026,6 +1335,28 @@ mod tests {
         release(&work);
         assert!(bake_texture(&root, &work, &first, false, 512).is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn imported_preview_images_use_content_identity_instead_of_stock_texture_hashes() {
+        let folder = std::env::temp_dir().join(format!("openvi-mod-bake-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let png = folder.join("mod-0000000000000001.png");
+        let scope = folder.join("upload-scope");
+        reset(&scope);
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([250, 10, 10, 255]))
+            .save(&png)
+            .unwrap();
+        let first = bake_texture(&folder, &scope, &png, false, 128).unwrap();
+        let red = texture(&scope, first).unwrap();
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([10, 10, 250, 255]))
+            .save(&png)
+            .unwrap();
+        let second = bake_texture(&folder, &scope, &png, false, 128).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(red, texture(&scope, second).unwrap());
+        release(&scope);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

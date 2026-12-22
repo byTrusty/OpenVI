@@ -11,8 +11,8 @@ use openvi_formats::shapes::{self, ShapeKind};
 use openvi_formats::weather::{self, WEATHER_ARCHIVE, Weather};
 use openvi_formats::world;
 use serde::Serialize;
-use tauri::AppHandle;
 use tauri::ipc::Response;
+use tauri::{AppHandle, Manager};
 
 use crate::catalog::scan_all;
 use crate::index;
@@ -264,14 +264,26 @@ pub async fn interior_preview(
 /// The area within `radius` metres of `(x, y)` in 3D: its models exported (the first time; counted as
 /// `catalog-progress`) and placed, as an assembly manifest.
 #[tauri::command]
-pub async fn map_area_preview(app: AppHandle, root: PathBuf, x: f32, y: f32, radius: f32) -> Result<Area, String> {
+pub async fn map_area_preview(
+    app: AppHandle,
+    root: PathBuf,
+    x: f32,
+    y: f32,
+    radius: f32,
+    runner: Option<PathBuf>,
+) -> Result<Area, String> {
     let root = index::canonical_root(&root)?;
     let work = index::work_dir(&app)?;
+    let enabled = *app
+        .state::<crate::mods::Mods>()
+        .0
+        .lock()
+        .map_err(|_| "Mods operation was interrupted".to_string())?;
     let reporter = Reporter::new(app);
     blocking(move || {
         reporter.step("Finding what stands here…");
         let counting = reporter.clone();
-        map_area(
+        let area = map_area(
             &root,
             &work,
             x,
@@ -281,7 +293,12 @@ pub async fn map_area_preview(app: AppHandle, root: PathBuf, x: f32, y: f32, rad
             move |done, total| {
                 counting.count("Exporting the models of the area", done, total);
             },
-        )
+        )?;
+        if enabled {
+            crate::mods::map_snapshot(&root, runner)?.area(&root, &work, area)
+        } else {
+            Ok(area)
+        }
     })
     .await
 }
@@ -318,7 +335,7 @@ pub async fn map_cell_preview(
 }
 
 // This path is only a memory-queue identity. No world-uploads directory is created.
-fn texture_scope(work: &std::path::Path, view: &str) -> Result<PathBuf> {
+pub(crate) fn texture_scope(work: &std::path::Path, view: &str) -> Result<PathBuf> {
     anyhow::ensure!(
         !view.is_empty() && view.len() <= 64 && view.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'),
         "invalid world view id"
@@ -331,6 +348,7 @@ pub fn release_world(app: AppHandle, view: String) -> Result<(), String> {
     let work = index::work_dir(&app)?;
     let scope = texture_scope(&work, &view).map_err(|error| error.to_string())?;
     openvi_formats::bake::release(&scope);
+    openvi_formats::world_mods::release(&scope);
     Ok(())
 }
 

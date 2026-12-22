@@ -119,6 +119,12 @@ export function App() {
   const [modSelection, setModSelection] = useState<ModSelection | null>(null);
   const [modRevision, setModRevision] = useState(0);
   useEffect(() => {
+    const changed = () => setModRevision((value) => value + 1);
+    window.addEventListener('openvi-mods-changed', changed);
+    return () => window.removeEventListener('openvi-mods-changed', changed);
+  }, []);
+
+  useEffect(() => {
     function showImport(target: ModTarget) {
       if (editMode) setMods(target);
       else setEditPrompt({ target });
@@ -673,6 +679,8 @@ export function App() {
       case 'map':
         return (
           <MapView
+            editMode={editMode}
+            modRevision={modRevision}
             root={root}
             active={!opening && section === 'map'}
             filter={own}
