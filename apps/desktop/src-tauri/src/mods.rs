@@ -2077,7 +2077,12 @@ mod tests {
         assert!(open_location(&f.game, &f.runner, true).is_err());
         let log = f.runner.parent().unwrap().join("vise.log");
         fs::write(&log, b"synthetic log").unwrap();
-        assert_eq!(open_location(&f.game, &f.runner, true).unwrap(), log);
+        // `layout` canonicalizes the runner root. Windows may spell the same
+        // temp directory with either the long username or its 8.3 alias.
+        assert_eq!(
+            open_location(&f.game, &f.runner, true).unwrap(),
+            dunce::canonicalize(&log).unwrap()
+        );
         #[cfg(windows)]
         {
             fs::remove_file(&log).unwrap();
