@@ -361,6 +361,31 @@ pub fn vehicle_model_glb(game_root: &Path, work_dir: &Path, query: &str) -> Resu
     model_glb(game_root, work_dir, VEHICLE_MODELS, entry.off)
 }
 
+/// Older vehicle tables can predate the model scan, leaving wheel parts as identifiers.
+/// SixNG's assembler recognizes wheel parts by their indexed model names. Resolve only
+/// those model references; all other configuration choices and their identifiers stay intact.
+pub(crate) fn resolve_vehicle_wheel_names(vehicle: &mut Value, names: &std::collections::HashMap<u32, String>) {
+    for configuration in vehicle["configurations"].as_array_mut().into_iter().flatten() {
+        for part in configuration["parts"].as_array_mut().into_iter().flatten() {
+            let Some(identifier) = part
+                .as_str()
+                .filter(|text| text.len() == 8)
+                .and_then(|text| u32::from_str_radix(text, 16).ok())
+            else {
+                continue;
+            };
+            let Some(name) = names.get(&identifier) else { continue };
+            if ["rim_", "tyre_", "brakedisc_", "drumbrake_", "caliper_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+                && sixng_core::meta7a::joaat(name) == identifier
+            {
+                *part = name.clone().into();
+            }
+        }
+    }
+}
+
 /// Vehicle `model` (its model name, as in the vehicle catalog) in configuration `config`, wheels fitted, as a GLB file.
 ///
 /// Scans `levels.rpf` first if needed (`progress`), and builds the vehicle tables if the catalog was not built yet.
@@ -418,6 +443,7 @@ pub fn vehicle_glb(
     scan_archive(&models, VEHICLE_MODELS, &workspace.index_dir(), progress)?;
     let archive = workspace.resolve(VEHICLE_MODELS)?;
     let index = crate::index_cache::load(&workspace.index_dir(), VEHICLE_MODELS)?;
+    resolve_vehicle_wheel_names(&mut vehicle, &vehicles::model_names(&workspace));
     let parent = out.parent().context("vehicle export path has no folder")?;
     // Without force, textures already decoded are kept; force only if that left no GLB.
     for force in [false, true] {
@@ -736,5 +762,45 @@ mod tests {
         assert!(filtered[0].member.is_some());
         assert!(filtered[0].container.is_some());
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod vehicle_wheel_name_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_only_verified_wheel_model_names_in_cached_configurations() {
+        let rim = "rim_classic_example";
+        let tyre = "tyre_road_example";
+        let body = "example_bonnet";
+        let hash = |name: &str| sixng_core::meta7a::joaat(name);
+        let id = |name: &str| format!("{:08x}", hash(name));
+        let mut vehicle =
+            json!({"configurations":[{"parts":[id(rim),id(tyre),id(body),"ffffffff",rim],"rim_ratio":0.7}]});
+        let names = [
+            (hash(rim), rim.into()),
+            (hash(tyre), tyre.into()),
+            (hash(body), body.into()),
+        ]
+        .into();
+        resolve_vehicle_wheel_names(&mut vehicle, &names);
+        assert_eq!(
+            vehicle["configurations"][0]["parts"],
+            json!([rim, tyre, id(body), "ffffffff", rim])
+        );
+        assert_eq!(vehicle["configurations"][0]["rim_ratio"], json!(0.7));
+        let before = vehicle.clone();
+        resolve_vehicle_wheel_names(&mut vehicle, &names);
+        assert_eq!(vehicle, before);
+    }
+
+    #[test]
+    fn rejects_mislabeled_references_and_accepts_missing_configuration_lists() {
+        let mut vehicle = json!({"configurations":[{"parts":["12345678"]}]});
+        let before = vehicle.clone();
+        resolve_vehicle_wheel_names(&mut vehicle, &[(0x12345678, "rim_wrong_identifier".into())].into());
+        assert_eq!(vehicle, before);
+        resolve_vehicle_wheel_names(&mut json!({}), &Default::default());
     }
 }

@@ -5,6 +5,39 @@ Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
 advance the patch number and are pushed to main; public releases and tags remain paused.
 
+## 0.32.34 — Refreshed showcase and configured mod previews (release preparation)
+
+- Show a fixed-view marina comparison with Edit Mode off and on in the README,
+  demonstrating original versus imported replacements directly in the Map.
+  Preserve the user's README edits; conceal only readable edited personal numbers.
+- Record the familiar README feature demos again in the actual 0.32.34 app:
+  Explorer’s bench, the vehicle catalog and user-selected fitted Coquette, character outfits,
+  the walking animation, weapon assembly, biker jacket and game text. Return to the
+  original street, beach and inspection-layer camera locations. Use the user’s
+  chosen coastal angle for the main fly-through; match original media cadence,
+  trim idle holds and keep the pointer out of published captures.
+- Add an animated workflow sequence showing the blue Trusty’s Marina replacement
+  in OpenVI, the edited Buffalo6 with fitted wheels in Mod Viewer, then an actual
+  game capture showing both. Keep private contact details obscured and exclude
+  raw work captures from the repository and offline review package.
+- Open supported HI/base vehicle imports as fitted configurations in Mod Viewer,
+  retaining the original model/LOD inspection choice. Use the catalog’s existing
+  configuration fitter with the imported body in a disposable resource bundle;
+  preserve wheel names, configuration parts, texture/palette lookup and enabled
+  texture overrides. Do not modify original archives or installed mod payloads.
+  Configured previews currently require the game and session cache on the same
+  drive. Lamp switching and damage are not simulated by the static preview.
+- Resolve cached wheel identifiers against verified indexed model names before
+  catalog assembly, so earlier catalogs no longer omit fitted wheels.
+- Provide an offline HTML README review with the same animated media, light/dark
+  and reading/wide controls. The app remains the focus; game footage is compact
+  workflow proof. Document media provenance in `docs/media/README.md`.
+- Validation: 125 formats tests, 19 mod-manager tests, strict formats Clippy,
+  desktop build and visual
+  checks of two Buffalo configurations (different fitted wheels/parts). Verify
+  media decoding, local assets, links, privacy, formatting and patch whitespace.
+  In-game light/damage validation and public release packaging remain separate.
+
 ## 0.32.33 — Mod packs, Explorer folders and named metadata (development)
 
 - Repair metadata field and component naming with the credited MIT public metadata-name table, pinned

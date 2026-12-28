@@ -2,6 +2,7 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 
 import { type ModEntry, type ModPreview as Preview, modPreview } from '../lib/mods';
+import { CodeView } from './CodeView';
 import { ModelView } from './ModelView';
 
 export function ModPreview({
@@ -52,7 +53,9 @@ export function ModPreview({
         {!entry.enabled && <span className="text-warning">Disabled · preview only</span>}
         {preview && preview.choices.length > 0 && (
           <select
-            aria-label="Preview model and LOD"
+            aria-label={
+              entry.name.toLowerCase().endsWith('.zmt') ? 'Metadata section' : 'Preview model, LOD and configuration'
+            }
             disabled={loading}
             value={preview.selected ?? ''}
             className={`${control} max-w-96`}
@@ -67,6 +70,16 @@ export function ModPreview({
               </option>
             ))}
           </select>
+        )}
+        {!!preview?.fittedModels.length && (
+          <details className="w-full text-muted-foreground">
+            <summary className="cursor-pointer">Fitted source models ({preview.fittedModels.length})</summary>
+            <ul className="max-h-32 overflow-auto py-1 font-mono">
+              {preview.fittedModels.map((model) => (
+                <li key={model}>{model}</li>
+              ))}
+            </ul>
+          </details>
         )}
         {preview?.image && preview.path && (
           <button type="button" className={control} aria-pressed={texture} onClick={() => setTexture(!texture)}>
@@ -98,9 +111,14 @@ export function ModPreview({
               path={preview.path}
               title={entry.name}
               ownExport
+              keepView
               allowModelImport={false}
               busy={loading ? 'Updating the imported preview…' : null}
-              sourceNote="Imported mod preview with enabled texture replacements. In-game rendering may differ."
+              sourceNote={
+                preview.selected?.startsWith('vehicle:')
+                  ? 'Configuration fitted to this imported model and LOD. Matching MID parts are used when available; Fitted source models shows the actual parts and any fallbacks. Preview only.'
+                  : 'Imported mod preview with enabled texture replacements. In-game rendering may differ.'
+              }
             />
           )}
           {(!preview.path || texture) && preview.image && (
@@ -113,7 +131,7 @@ export function ModPreview({
             </div>
           )}
           {!preview.path && !preview.image && preview.text !== null && (
-            <pre className="flex-1 overflow-auto p-4 text-xs whitespace-pre-wrap">{preview.text}</pre>
+            <CodeView value={preview.text} language={entry.kind === 'script' ? 'lua' : 'json'} wrap={false} />
           )}
         </>
       )}

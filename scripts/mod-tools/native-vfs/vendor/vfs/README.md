@@ -8,13 +8,13 @@
 
 Place loose data/config/archive override files under `mods/<mount>/<subpath>` next to your runner executable (`larp.exe`, `vesper.exe`, `victory.exe`):
 
-| Loose File Path | Overrides RAGE Virtual Path |
-| :--- | :--- |
-| `mods/common/data/handling.meta` | `common:/data/handling.meta` |
+| Loose File Path                                | Overrides RAGE Virtual Path                |
+| :--------------------------------------------- | :----------------------------------------- |
+| `mods/common/data/handling.meta`               | `common:/data/handling.meta`               |
 | `mods/common/data/levels/americas/dlclist.xml` | `common:/data/levels/americas/dlclist.xml` |
-| `mods/platform/data/events.ymt` | `platform:/data/events.ymt` |
-| `mods/update/x64/dlcpacks/...` | `update:/x64/dlcpacks/...` |
-| `mods/g/common.rpf` | `g:/common.rpf` |
+| `mods/platform/data/events.ymt`                | `platform:/data/events.ymt`                |
+| `mods/update/x64/dlcpacks/...`                 | `update:/x64/dlcpacks/...`                 |
+| `mods/g/common.rpf`                            | `g:/common.rpf`                            |
 
 Lookups are case-insensitive and slash-agnostic (`/` and `\` are equivalent). Files placed directly at `mods/<file>` (such as `mods/README.txt`) are ignored. Symlinks and `..` traversal segments are rejected for safety.
 
@@ -22,15 +22,15 @@ Lookups are case-insensitive and slash-agnostic (`/` and `\` are equivalent). Fi
 
 Drop individual RAGE9 streaming files (`.zft`, `.zdr`, `.ztd`, `.zcd`, `.zdd`, `.zbn`, `.zmap`, `.ztyp`, `.zmt`, etc.) directly into **`mods/stream/`** (nested subfolders are scanned recursively to organize mod packs) — **no `.rpf` copying required**:
 
-| Loose Stream File | Behavior |
-| :--- | :--- |
-| `mods/stream/<existing_asset>.zdr` / `.ztd` / `.zft` | Replaces the stock streaming asset directly via `RawStreamer` (collection `0`) at mount time or safely before load. |
-| `mods/stream/<existing_map>.zmap` / `.zbn` | Replaces a stock map or static bounds resource at archive mount. Install the matching RSC8 resource before starting the runner. |
-| `mods/stream/<modpack>/<new_asset>.zdr` | Registers a brand-new add-on streaming asset into its matching RAGE9 streaming module. |
-| `mods/stream/<dict>.zcd` | Clip dictionary (ClipStore `0x43`, RSC8 version 65). Header nibbles are checked before RawStreamer bind. |
-| `mods/stream/<graph>.mrf` | MoVE animgraph (NetworkDefStore `0x40`, raw magic `MoVE`, version 19). RSC8 wrappers are rejected. |
-| `mods/stream/<filter>.zfd` | Frame filter (FrameFilterStore `0x56`, RSC8 version 6). |
-| `mods/stream/<matcher>.zmmd` | Motion matcher (MotionMatcherStore `0x66`, RSC8 version 36). |
+| Loose Stream File                                    | Behavior                                                                                                                        |
+| :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| `mods/stream/<existing_asset>.zdr` / `.ztd` / `.zft` | Replaces the stock streaming asset directly via `RawStreamer` (collection `0`) at mount time or safely before load.             |
+| `mods/stream/<existing_map>.zmap` / `.zbn`           | Replaces a stock map or static bounds resource at archive mount. Install the matching RSC8 resource before starting the runner. |
+| `mods/stream/<modpack>/<new_asset>.zdr`              | Registers a brand-new add-on streaming asset into its matching RAGE9 streaming module.                                          |
+| `mods/stream/<dict>.zcd`                             | Clip dictionary (ClipStore `0x43`, RSC8 version 65). Header nibbles are checked before RawStreamer bind.                        |
+| `mods/stream/<graph>.mrf`                            | MoVE animgraph (NetworkDefStore `0x40`, raw magic `MoVE`, version 19). RSC8 wrappers are rejected.                              |
+| `mods/stream/<filter>.zfd`                           | Frame filter (FrameFilterStore `0x56`, RSC8 version 6).                                                                         |
+| `mods/stream/<matcher>.zmmd`                         | Motion matcher (MotionMatcherStore `0x66`, RSC8 version 36).                                                                    |
 
 Map and static bounds replacements take effect at archive mount. Restart after changing them. For the warehouse example and the asset editing workflow, see [Static map entities and collision](../../docs/re/map-entities-and-collision.md).
 
@@ -55,6 +55,7 @@ max_files = 65536
 ## In-Game Controls (`vise-menu.asi`)
 
 When `vise-menu.asi` is loaded, `vise-vfs.asi` automatically registers a **VFS Loose-File Loader (`mods/`)** submenu under **Extensions & Custom Menus**:
+
 - **Enable Loose-File Redirection** — toggle Layer 1 `mods/` mount redirection live without restarting
 - **Enable Stream Overrides (`mods/stream/`)** — toggle Layer 2 `mods/stream/` streaming interception live
 - **Rescan `mods/` & `mods/stream/`** — hot-reload added or removed files in `mods/` and `mods/stream/`

@@ -601,6 +601,44 @@ fn replace_strings(value: &mut Value, mapped: &HashMap<String, String>) {
     }
 }
 
+/// Apply enabled texture edits to a configured preview's resolved store images.
+/// The fitted vehicle has a combined material table, so its image URIs are the
+/// stable association; recursively update shader-only image references as well.
+pub fn overlay_resolved(preview: &Path, textures: &[Texture]) -> Result<Vec<u64>> {
+    let (mut doc, bin) = crate::model_group::read(preview)?;
+    let folder = preview.parent().context("Preview has no folder")?;
+    let mut mapped = HashMap::new();
+    let mut applied = Vec::new();
+    for texture in textures {
+        let hash = format!("{:016x}", texture.hash);
+        let uris: Vec<_> = doc["images"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|image| image["uri"].as_str())
+            .filter(|uri| {
+                Path::new(uri)
+                    .file_stem()
+                    .is_some_and(|stem| stem.to_string_lossy().eq_ignore_ascii_case(&hash))
+            })
+            .map(str::to_owned)
+            .collect();
+        if uris.is_empty() {
+            continue;
+        }
+        let replacement = format!("overrides/mod-{hash}.png");
+        std::fs::create_dir_all(folder.join("overrides"))?;
+        std::fs::copy(&texture.image, folder.join(&replacement))?;
+        for uri in uris {
+            mapped.insert(uri, replacement.clone());
+        }
+        applied.push(texture.hash);
+    }
+    replace_strings(&mut doc, &mapped);
+    crate::model_group::write(preview, &doc, &bin)?;
+    Ok(applied)
+}
+
 /// Generate the imported geometry, borrowing the original preview's material interpretation only.
 pub fn native_model(
     game: &Path,
@@ -948,6 +986,48 @@ pub fn original_model(game: &Path, work: &Path, choice: &Choice, out: &Path) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_texture_overlay_preserves_geometry_and_unrelated_images() {
+        let root = std::env::temp_dir().join(format!("openvi-configured-texture-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("preview.glb");
+        let original_image = root.join("0000000000000001.png");
+        std::fs::write(&original_image, b"original").unwrap();
+        let edited = root.join("edited.png");
+        std::fs::write(&edited, b"replacement").unwrap();
+        let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],"images":[{"uri":"0000000000000001.png"},{"uri":"0000000000000002.png"}],"materials":[{"extras":{"layer":{"uri":"0000000000000001.png"}}}],"meshes":[{"name":"custom rear"}]});
+        crate::model_group::write(&file, &doc, &[1, 2, 3, 4]).unwrap();
+        let edits = [
+            Texture {
+                hash: 1,
+                image: edited.clone(),
+                width: 1,
+                height: 1,
+            },
+            Texture {
+                hash: 3,
+                image: edited,
+                width: 1,
+                height: 1,
+            },
+        ];
+        assert_eq!(overlay_resolved(&file, &edits).unwrap(), [1]);
+        let (after, bin) = crate::model_group::read(&file).unwrap();
+        assert_eq!(bin, [1, 2, 3, 4]);
+        assert_eq!(after["meshes"], doc["meshes"]);
+        assert_eq!(after["images"][1], doc["images"][1]);
+        assert_eq!(
+            after["materials"][0]["extras"]["layer"]["uri"],
+            "overrides/mod-0000000000000001.png"
+        );
+        assert_eq!(std::fs::read(&original_image).unwrap(), b"original");
+        assert_eq!(
+            std::fs::read(root.join("overrides/mod-0000000000000001.png")).unwrap(),
+            b"replacement"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn secondary_sign_artwork_uses_its_uv_layer_and_keeps_native_masks() {
         let root = std::env::temp_dir().join(format!("openvi-secondary-sign-{}", std::process::id()));

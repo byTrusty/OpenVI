@@ -102,7 +102,7 @@ struct Cached {
 }
 static CACHE: OnceLock<Mutex<HashMap<String, Arc<Cached>>>> = OnceLock::new();
 
-fn safe_meta(m: &Meta<'_>) -> bool {
+pub(crate) fn safe_meta(m: &Meta<'_>) -> bool {
     m.structs.len() <= 1024
         && m.blocks.len() <= 4095
         && m.blocks
@@ -177,7 +177,7 @@ fn facts(m: &Meta<'_>, offset: u64) -> Facts {
     }
     f
 }
-fn bounded_schema(r: &Resource) -> bool {
+pub(crate) fn bounded_schema(r: &Resource) -> bool {
     let length = r.sys.len();
     if length < 0x50 || !meta7a::is_meta(r) {
         return false;
@@ -737,6 +737,48 @@ pub fn record_with_names(
             suggested_fields: stats.suggested.len(),
         })
     })?
+}
+
+/// Decode an actual imported record using the same honest labels as the archive browser.
+pub(crate) fn imported_record_value(m: &Meta<'_>, kind: u32, at: usize) -> Result<Value> {
+    let mut vocabulary = Vocabulary::default();
+    for name in [
+        "buffalo6",
+        "gauntlet4",
+        "boot",
+        "boot_mesh",
+        "boot_latch",
+        "boot_breakin",
+        "taillight_l",
+        "taillight_r",
+        "taillight_l_glass",
+        "taillight_r_glass",
+        "indicator_lr",
+        "indicator_rr",
+        "reversinglight_l",
+        "reversinglight_r",
+        "brakelight_m",
+    ] {
+        vocabulary.add(name);
+    }
+    if let Some(schema) = m.structs.get(&MODEL)
+        && let Some(field) = schema.members.iter().find(|f| f.hash == MODEL_NAME)
+    {
+        for pos in m.objects(MODEL) {
+            if let Some(name) = string(m, pos + field.off as usize) {
+                vocabulary.add(&name);
+            }
+        }
+    }
+    let value = m.object(kind, at, 0).context("Imported record could not be decoded")?;
+    Ok(decorate_display(
+        m,
+        value,
+        &vocabulary,
+        0,
+        true,
+        &mut ResolutionStats::default(),
+    ))
 }
 
 #[cfg(test)]

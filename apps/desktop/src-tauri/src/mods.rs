@@ -1254,6 +1254,7 @@ pub struct ModPreview {
     height: Option<u32>,
     text: Option<String>,
     warnings: Vec<String>,
+    fitted_models: Vec<String>,
 }
 
 /// Read only catalog-managed files; selection keys never supply arbitrary paths.
@@ -1288,10 +1289,18 @@ fn preview_mod(
         height: None,
         text: None,
         warnings: Vec::new(),
+        fitted_models: Vec::new(),
     };
     if entry.kind == "script" {
         let b = read_small(&source, 2 << 20)?;
         result.text = Some(String::from_utf8(b).context("Imported script is not UTF-8")?);
+        return Ok(result);
+    }
+    if source.extension().is_some_and(|e| e.eq_ignore_ascii_case("zmt")) {
+        let metadata = openvi_formats::imported_metadata::preview(game, work, &source, selection)?;
+        result.text = Some(metadata.text);
+        result.choices = metadata.choices;
+        result.selected = Some(metadata.selected);
         return Ok(result);
     }
     let mut textures = Vec::new();
@@ -1388,7 +1397,8 @@ fn preview_mod(
                 return Ok(result);
             }
         };
-        result.choices = preview::choices(&r)?;
+        result.choices = openvi_formats::vehicle_preview::choices(game, work, &source)?;
+        result.choices.extend(preview::choices(&r)?);
         let hint = entry
             .detail
             .split("member ")
@@ -1409,7 +1419,29 @@ fn preview_mod(
         };
         result.selected = Some(choice.key.clone());
         let folder = out.join("selected");
-        let (file, warnings) = preview::native_model(game, work, &source, choice, &folder)?;
+        let (file, warnings) = if choice.key.starts_with("vehicle:") {
+            let file = openvi_formats::vehicle_preview::model(game, work, &source, choice, &folder)?;
+            let report: serde_json::Value = serde_json::from_slice(&fs::read(folder.join("configuration.json"))?)?;
+            let mut fitted = std::collections::BTreeSet::new();
+            for piece in report["pieces"].as_array().into_iter().flatten() {
+                if let Some(name) = piece["sourceModel"].as_str() {
+                    fitted.insert(format!(
+                        "{name} · LOD {}{}",
+                        piece["sourceLod"].as_u64().unwrap_or(0),
+                        if piece["imported"] == true {
+                            " (imported body)"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+            }
+            result.fitted_models = fitted.into_iter().collect();
+            preview::overlay_resolved(&file, &textures)?;
+            (file, Vec::new())
+        } else {
+            preview::native_model(game, work, &source, choice, &folder)?
+        };
         result.warnings.extend(warnings);
         if folder.join("source-model.json").is_file() {
             let manifest: serde_json::Value = serde_json::from_slice(&fs::read(folder.join("source-model.json"))?)?;

@@ -37,6 +37,7 @@ export type ModPreview = {
   height: number | null;
   text: string | null;
   warnings: string[];
+  fittedModels: string[];
 };
 export function modPreview(game: string, runner: string, id: string, selection: string | null): Promise<ModPreview> {
   return invoke('mod_preview', { game, runner, id, selection });

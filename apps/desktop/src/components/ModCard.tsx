@@ -40,7 +40,8 @@ export function ModCard({
       />
       <div className="pointer-events-none relative min-w-0 flex-1">
         <p className="truncate text-xs">
-          {title ?? entry.name} · {entry.kind} · {entry.enabled ? 'Enabled' : 'Disabled'}
+          {entry.name.toLowerCase().endsWith('.zmt') ? entry.name : (title ?? entry.name)} · {entry.kind} ·{' '}
+          {entry.enabled ? 'Enabled' : 'Disabled'}
         </p>
         <p title={description} className={`text-xs break-words text-muted-foreground ${compact ? 'line-clamp-2' : ''}`}>
           {description}
