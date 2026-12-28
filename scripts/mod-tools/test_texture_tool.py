@@ -57,6 +57,9 @@ class TextureTests(unittest.TestCase):
                 Image.new("RGB", (4, 4)).save(image)
                 with self.assertRaisesRegex(ValueError, "dimensions"):
                     tool.convert(folder, image, "1", pathlib.Path(folder) / "edit.dgtex")
+                Image.new("RGB", (8, 8)).save(image, format="BMP")
+                with self.assertRaises(OSError):
+                    tool.convert(folder, image, "1", pathlib.Path(folder) / "edit.dgtex")
 
     def test_opaque_png_uses_original_descriptor_and_outputs_dgtx(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -63,7 +63,8 @@ Copy-Item -Path (Join-Path $build 'openvi-texture-tool/*') -Destination $dest -R
 if ($LASTEXITCODE -ne 0) { throw 'Collecting dependency licenses failed' }
 Copy-Item -LiteralPath (Join-Path $tool 'vendor/model_geometry/OpenRage-LICENSE.txt') -Destination (Join-Path $output 'licenses/OpenRage.txt') -Force
 Copy-Item -LiteralPath (Join-Path $project 'LICENSE') -Destination (Join-Path $output 'licenses/VehicleForge-GPL-3.0.txt') -Force
-Copy-Item -LiteralPath (Join-Path $tool 'smoke-test.luau') -Destination (Join-Path $output 'smoke-test.luau') -Force
+$oldTest = Join-Path $output 'smoke-test.luau'
+if (Test-Path -LiteralPath $oldTest -PathType Leaf) { Remove-Item -LiteralPath $oldTest }
 $previousTool = $env:OPENVI_TEXTURE_TOOL
 try {
     $env:OPENVI_TEXTURE_TOOL = Join-Path $dest 'openvi-texture-tool.exe'

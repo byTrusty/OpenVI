@@ -124,7 +124,7 @@ def convert(game, image, key_text, out, name=None, normal=False, pool_path=None,
         raw = layout.tiled(levels)
     elif source.suffix.lower() == ".png":
         from PIL import Image
-        with Image.open(source) as img:
+        with Image.open(source, formats=["PNG"]) as img:
             if img.size != (info["width"], info["height"]):
                 raise ValueError(f"PNG must match the original {info['width']}x{info['height']} dimensions")
             if info["format"] in (71, 72) and img.convert("RGBA").getchannel("A").getextrema()[0] < 255:

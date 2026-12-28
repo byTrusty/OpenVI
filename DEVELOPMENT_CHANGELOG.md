@@ -11,6 +11,11 @@ advance the patch number and are pushed to main. Selected builds are tagged for 
   bytecode from converter resources and retire the superseded animation still.
 - Compare canonical log paths in Windows tests so short and long user-directory
   names resolve consistently on hosted runners.
+- Remove the retired Luau smoke test and its disabled command. Restrict PNG
+  imports to the PNG decoder and keep the scripting plugin excluded.
+- Match the release action's artifact search to the debug NSIS build.
+  Preserve the original dependency versions for rollback. Review
+  [the dependency audit](docs/dependency-audit.md) before using this version.
 
 - Show a fixed-view marina comparison with Edit Mode off and on in the README,
   demonstrating original versus imported replacements directly in the Map.

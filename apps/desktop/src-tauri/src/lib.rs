@@ -64,7 +64,6 @@ pub fn run() {
             mods::mod_change,
             mods::mod_preview,
             mods::mod_map_preview,
-            mods::mod_smoke_test,
             fs::list_dir,
             archive::open_archive,
             resource_guide::archive_guide,

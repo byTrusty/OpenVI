@@ -27,7 +27,9 @@ The remaining Rust and npm dependencies are listed in `Cargo.lock` and `pnpm-loc
 VISE v0.9.1 by letilav0, MIT License, copyright (c) 2026 letilav0.
 Source: https://github.com/letilav0/VISE/tree/9fea479fcf67e9f4b1d04b67640e50acb59873b8
 Three unmodified converter modules are retained under scripts/mod-tools/vendor with their LICENSE and provenance.
-The optional Windows setup includes VISE's core, proxy, Luau, VFS and texture plugins and its build/native profiles.
+The optional Windows setup includes VISE's core, proxy, VFS and texture plugins and its build/native profiles.
+It retains the Luau license but excludes the scripting plugin. The rebuilt VFS adapter's sources,
+revisions and changes are recorded in `scripts/mod-tools/native-vfs/PROVENANCE.txt`.
 The texture plugin is rebuilt from the same pinned MIT source under scripts/mod-tools/native-textures, with
 OpenVI modifications limited to explicit runner/game path configuration, startup diagnostics and its version label.
 Original SDK headers, native texture/pool layouts and streaming logic are retained; source, license, provenance and

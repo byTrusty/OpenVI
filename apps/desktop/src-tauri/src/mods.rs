@@ -643,6 +643,7 @@ fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+#[cfg(test)]
 fn import_file(game: &Path, runner: &Path, source: &Path, bundle: &Path) -> Result<Environment> {
     import_file_named(game, runner, source, None, bundle)
 }
@@ -702,7 +703,7 @@ fn import_file_named(
         bail!("Script imports are temporarily unavailable while the quarantined third-party Lua plugin is reviewed");
     } else {
         bail!(
-            "Choose a native RSC8 asset or .luau script. Use Import texture for PNG/DDS; GLB/OBJ native conversion is not implemented."
+            "Choose a native RSC8 asset. Use Import texture for PNG/DDS or open the original model for GLB/glTF replacement."
         );
     };
     let mut catalog = catalog(&l)?;
@@ -1490,14 +1491,6 @@ pub async fn mod_setup(app: AppHandle, game: PathBuf, runner: PathBuf) -> Result
     command(app, true, move |bundle| {
         game_closed()?;
         setup(&game, &runner, bundle)
-    })
-    .await
-}
-#[tauri::command]
-pub async fn mod_smoke_test(app: AppHandle, game: PathBuf, runner: PathBuf) -> Result<Environment, String> {
-    command(app, true, move |bundle| {
-        game_closed()?;
-        import_file(&game, &runner, &bundle.join("smoke-test.luau"), bundle)
     })
     .await
 }

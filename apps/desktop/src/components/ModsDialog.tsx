@@ -121,7 +121,7 @@ export function ModsDialog({
       title: model ? `Import replacement for ${model}` : 'Import native asset',
       filters: [
         {
-          name: 'Native assets and scripts',
+          name: 'Native assets',
           extensions: model
             ? ['glb', 'gltf', 'zdr', 'zft', 'ztd', 'zdd', 'zbn', 'zmap', 'ztyp', 'zmt']
             : ['zdr', 'zft', 'ztd', 'zdd', 'zbn', 'zmap', 'ztyp', 'zmt'],
@@ -142,7 +142,7 @@ export function ModsDialog({
         }),
       model
         ? 'Replacement installed in Mods. Restart the game to test it. Disable or remove this asset below to restore the original.'
-        : 'Imported. Restart the game to test native assets. VISE may reload Luau scripts live.',
+        : 'Imported. Restart the game to test native assets.',
     );
   }
   async function importTexture() {
@@ -343,13 +343,13 @@ export function ModsDialog({
               )}
             </section>
             <section className="space-y-2">
-              <h3 className="font-title text-sm">Native assets and scripts</h3>
+              <h3 className="font-title text-sm">Native assets</h3>
               <p className="text-muted-foreground">
                 Replace a static model, selected grouped LOD, or original-rig vehicle from GLB/glTF. Retain original
                 geometry, shader and joint names, with every vehicle LOD in the same file. Native materials, lamp data
                 and collision are retained; edited textures are imported separately. Vehicle joint-origin edits are
                 supported; new joints, joint rotations, whole-group imports and GLB add-on registration are not.
-                Game-ready RSC8 assets and trusted .luau scripts can also be imported.
+                Game-ready RSC8 assets can also be imported. Script installation is disabled.
               </p>
               {model && (
                 <label className="flex items-start gap-2">
@@ -372,20 +372,6 @@ export function ModsDialog({
                   onClick={() => void importAsset()}
                 >
                   <Upload className="size-3.5" /> {model ? `Import replacement for ${model}` : 'Import asset'}
-                </button>
-                <button
-                  type="button"
-                  className={button}
-                  disabled
-                  title="Scripting is unavailable while the quarantined third-party Lua plugin is reviewed"
-                  onClick={() =>
-                    void run(
-                      () => invoke('mod_smoke_test', { game, runner }),
-                      'Test script imported. On the next game launch, look for OpenVI import test in vise.log.',
-                    )
-                  }
-                >
-                  Script support unavailable
                 </button>
                 <button
                   type="button"
