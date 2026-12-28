@@ -3,9 +3,14 @@
 Based on OpenVI 0.31.0 by Théo BIET and contributors. Original release history remains in [CHANGELOG.md](CHANGELOG.md).
 
 Development numbering continues through **0.32.99**, then advances to **0.33.0**. Substantial changes
-advance the patch number and are pushed to main; public releases and tags remain paused.
+advance the patch number and are pushed to main. Selected builds are tagged for release.
 
-## 0.32.34 — Refreshed showcase and configured mod previews (release preparation)
+## 0.32.34 — Refreshed showcase and configured mod previews
+
+- Final backup before the package importer overhaul. Exclude generated Python
+  bytecode from converter resources and retire the superseded animation still.
+- Compare canonical log paths in Windows tests so short and long user-directory
+  names resolve consistently on hosted runners.
 
 - Show a fixed-view marina comparison with Edit Mode off and on in the README,
   demonstrating original versus imported replacements directly in the Map.

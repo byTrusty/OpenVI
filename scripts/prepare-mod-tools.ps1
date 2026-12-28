@@ -39,12 +39,24 @@ Copy-Item -LiteralPath (Join-Path $output 'vise/plugins/vise-textures.asi') -Des
 & (Join-Path $PSScriptRoot 'build-native-textures.ps1') -Output (Join-Path $output 'vise/plugins/vise-textures.asi')
 & (Join-Path $PSScriptRoot 'build-native-vfs.ps1') -Output (Join-Path $output 'vise/plugins/vise-vfs.asi') -Manifest (Join-Path $output 'vfs-runtime.json')
 $tool = Join-Path $PSScriptRoot 'mod-tools'
-& $Python -m unittest discover -s $tool -p 'test_*.py'
+& $Python -B -m unittest discover -s $tool -p 'test_*.py'
 if ($LASTEXITCODE -ne 0) { throw 'Texture adapter tests failed' }
 & $Python -m PyInstaller --noconfirm --clean --onedir --name openvi-texture-tool --distpath $build --workpath (Join-Path $build 'work') --specpath $build --paths (Join-Path $tool 'vendor/stream-texture') --paths (Join-Path $tool 'vendor/stream-prop') --hidden-import numpy --hidden-import PIL.DdsImagePlugin --add-data ((Join-Path $tool 'vendor') + ';vendor') (Join-Path $tool 'texture_tool.py')
 if ($LASTEXITCODE -ne 0) { throw 'Texture converter packaging failed' }
 $dest = Join-Path $output 'texture-tool'
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
+# PyInstaller's --add-data copies the vendor tree, including local Python
+# caches. A previous installer build may also have left bytecode in $dest.
+function Remove-ConverterBytecode([string]$root) {
+    $vendor = Join-Path $root '_internal/vendor'
+    if (Test-Path -LiteralPath $vendor) {
+        Get-ChildItem -LiteralPath $vendor -Recurse -File -Filter '*.pyc' |
+            Where-Object { $_.Directory.Name -eq '__pycache__' } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+    }
+}
+Remove-ConverterBytecode (Join-Path $build 'openvi-texture-tool')
+Remove-ConverterBytecode $dest
 Copy-Item -Path (Join-Path $build 'openvi-texture-tool/*') -Destination $dest -Recurse -Force
 # Include dependency license metadata rather than relying on the freezer to discover it.
 & $Python (Join-Path $tool 'copy_licenses.py') (Join-Path $output 'licenses')
@@ -55,7 +67,8 @@ Copy-Item -LiteralPath (Join-Path $tool 'smoke-test.luau') -Destination (Join-Pa
 $previousTool = $env:OPENVI_TEXTURE_TOOL
 try {
     $env:OPENVI_TEXTURE_TOOL = Join-Path $dest 'openvi-texture-tool.exe'
-    & $Python -m unittest discover -s $tool -p 'test_*.py'
+    & $Python -B -m unittest discover -s $tool -p 'test_*.py'
     if ($LASTEXITCODE -ne 0) { throw 'Packaged texture converter tests failed' }
 } finally { $env:OPENVI_TEXTURE_TOOL = $previousTool }
+Remove-ConverterBytecode $dest
 Write-Output "Prepared VISE 0.9.1 and standalone texture converter in $output"
